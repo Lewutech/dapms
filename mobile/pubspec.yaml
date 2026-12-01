@@ -1,0 +1,40 @@
+name: dapms_driver
+description: TMS - Ứng dụng tài xế container (điều độ, ca, chấm công, chi phí).
+publish_to: "none"
+version: 0.5.0+8
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.1
+  flutter_secure_storage: ^9.2.2
+  intl: ^0.19.0
+  uuid: ^4.4.0
+  geolocator: ^13.0.1
+  image_picker: ^1.1.2
+  webview_flutter: ^4.10.0
+  url_launcher: ^6.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.3
+
+# Icon ứng dụng: dart run flutter_launcher_icons (CI chạy tự động sau flutter create)
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/icon/icon.png"
+  adaptive_icon_background: "assets/icon/icon_bg.png"
+  adaptive_icon_foreground: "assets/icon/icon_fg.png"
+  min_sdk_android: 21
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/icon.png

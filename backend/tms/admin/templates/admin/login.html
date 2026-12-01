@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Đăng nhập · DAPMS</title>
+  <link rel="stylesheet" href="{{ url_for('admin.static', filename='admin.css') }}">
+</head>
+<body class="login">
+  <form class="card" method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <h1>DAPMS</h1>
+    {% if TENANT_CODE %}<p class="sub"><strong>{{ TENANT_NAME }}</strong><br>MST {{ TENANT_CODE }}{% if not TENANT_VIA_DOMAIN %} · <a href="/">Đổi công ty</a>{% endif %}</p>
+    {% else %}<p class="sub">Hệ thống chấm công & tiền công tài xế container</p>{% endif %}
+    {% with msgs = get_flashed_messages(with_categories=true) %}
+      {% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+    {% endwith %}
+    <div class="grid">
+      <label>Tên đăng nhập <input name="username" autocomplete="username" required autofocus value="{{ request.args.get('username', '') }}"></label>
+      <label>Mật khẩu <input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn" type="submit">Đăng nhập</button>
+    </div>
+  </form>
+</body>
+</html>

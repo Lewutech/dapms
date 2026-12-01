@@ -1,0 +1,218 @@
+"""RBAC + phạm vi dữ liệu (M01-03). Quyền luôn kiểm tra ở server."""
+
+from dataclasses import dataclass
+from functools import wraps
+
+import jwt
+from flask import g, request
+from sqlalchemy import or_, select
+
+from ..extensions import db
+from ..models import AuthSession, Driver, ManagerScope, Role, User
+from .errors import Forbidden, NotFound, Unauthorized
+
+
+class P:
+    ATT_OWN = "attendance.own"            # tài xế chấm công của mình
+    ATT_REVIEW = "attendance.review"      # duyệt / trả lại trong phạm vi
+    ATT_REVOKE = "attendance.revoke"      # thu hồi duyệt
+    ATT_VIEW = "attendance.view"          # xem công (theo phạm vi)
+    CATALOG_VIEW = "catalog.view"
+    CATALOG_MANAGE = "catalog.manage"     # loại công, khu vực
+    PRICING_MANAGE = "pricing.manage"
+    MASTER_MANAGE = "master.manage"       # tài xế, xe, phân bổ
+    PERIOD_VIEW = "period.view"
+    PERIOD_MANAGE = "period.manage"       # tạo kỳ, tổng hợp
+    PERIOD_APPROVE = "period.approve"
+    PERIOD_CLOSE = "period.close"
+    PAYROLL_VIEW = "payroll.view"         # xem bảng lương (theo phạm vi)
+    PAYROLL_OWN = "payroll.own"
+    ADJ_CREATE = "adjustment.create"
+    ADJ_APPROVE = "adjustment.approve"
+    REPORT_VIEW = "report.view"
+    REPORT_EXPORT = "report.export"
+    IMPORT = "import.catalog"
+    USER_MANAGE = "user.manage"
+    AUDIT_VIEW = "audit.view"
+    # ---- v0.2 ----
+    OPS_CATALOG = "ops.catalog"           # khách hàng, đối tác, hãng tàu, địa điểm
+    DISPATCH = "dispatch.manage"          # đơn hàng, container, tạo / giao chuyến
+    TRIP_APPROVE = "trip.approve"         # duyệt chuyến hoàn thành, đặt tiền tay
+    SHIFT_REVIEW = "shift.review"         # duyệt ca ngoài vùng / bất thường
+    DUTY = "duty.manage"                  # ca trực điều độ, giao ca
+    TRACK_VIEW = "tracking.view"
+    FLEET_MANAGE = "fleet.manage"         # romooc, giấy tờ, bảo trì
+    PAYRULES = "payrules.manage"          # giá chuyến, phụ phí, hồ sơ lương, phụ cấp, cấu hình lương
+    PAYITEM_CREATE = "payitem.create"
+    PAYITEM_APPROVE = "payitem.approve"
+    LEAVE_APPROVE = "leave.approve"
+    ADV_APPROVE = "advance.approve"
+    CASH = "cash.manage"                  # chi tạm ứng, thu hoàn ứng
+    EXPENSE_REVIEW = "expense.review"
+    EXPENSE_VIEW = "expense.view"
+    SETTLEMENT = "settlement.manage"
+    SETTINGS = "settings.manage"
+    # ---- v0.3 ----
+    HR_VIEW = "hr.view"                   # xem hồ sơ nhân sự, hợp đồng
+    HR_MANAGE = "hr.manage"               # sửa hồ sơ, hợp đồng, người phụ thuộc, bảng công
+    HR_PAYROLL = "hr.payroll"             # tính lương nhân viên, bảo hiểm, thuế TNCN
+    TASK_MANAGE = "task.manage"           # giao / quản lý công việc của người khác
+
+
+ROLE_PERMS: dict[str, set[str]] = {
+    Role.DRIVER: {P.ATT_OWN, P.PAYROLL_OWN, P.CATALOG_VIEW},
+    Role.HR: {
+        P.HR_VIEW, P.HR_MANAGE, P.HR_PAYROLL, P.CATALOG_VIEW, P.PERIOD_VIEW, P.ATT_VIEW, P.REPORT_VIEW,
+        P.REPORT_EXPORT, P.LEAVE_APPROVE, P.TASK_MANAGE,
+    },
+    Role.DISPATCHER: {
+        P.CATALOG_VIEW, P.OPS_CATALOG, P.DISPATCH, P.TRACK_VIEW, P.ATT_VIEW, P.REPORT_VIEW, P.EXPENSE_VIEW,
+    },
+    Role.SHIFT_LEAD: {
+        P.CATALOG_VIEW, P.OPS_CATALOG, P.DISPATCH, P.TRACK_VIEW, P.TRIP_APPROVE, P.SHIFT_REVIEW, P.DUTY,
+        P.ATT_VIEW, P.ATT_REVIEW, P.REPORT_VIEW, P.ADV_APPROVE, P.PAYITEM_CREATE, P.LEAVE_APPROVE, P.EXPENSE_VIEW,
+        P.PERIOD_VIEW, P.TASK_MANAGE,
+    },
+    Role.MANAGER: {
+        P.ATT_REVIEW, P.ATT_VIEW, P.CATALOG_VIEW, P.REPORT_VIEW, P.PERIOD_VIEW, P.TRACK_VIEW, P.TRIP_APPROVE,
+        P.SHIFT_REVIEW, P.FLEET_MANAGE, P.ADV_APPROVE, P.PAYITEM_CREATE, P.PAYITEM_APPROVE, P.LEAVE_APPROVE,
+        P.EXPENSE_VIEW, P.DUTY, P.OPS_CATALOG, P.TASK_MANAGE,
+    },
+    Role.ACCOUNTANT: {
+        P.ATT_VIEW, P.ATT_REVOKE, P.CATALOG_VIEW, P.CATALOG_MANAGE, P.PRICING_MANAGE, P.PERIOD_VIEW,
+        P.PERIOD_MANAGE, P.PAYROLL_VIEW, P.ADJ_CREATE, P.REPORT_VIEW, P.REPORT_EXPORT, P.IMPORT,
+        P.PAYRULES, P.PAYITEM_CREATE, P.EXPENSE_REVIEW, P.EXPENSE_VIEW, P.SETTLEMENT, P.SETTINGS, P.OPS_CATALOG,
+        P.HR_VIEW, P.HR_PAYROLL,
+    },
+    Role.CASHIER: {P.CATALOG_VIEW, P.CASH, P.EXPENSE_VIEW, P.REPORT_VIEW},
+    Role.CLOSER: {
+        P.ATT_VIEW, P.CATALOG_VIEW, P.PERIOD_VIEW, P.PERIOD_APPROVE, P.PERIOD_CLOSE, P.PAYROLL_VIEW,
+        P.ADJ_APPROVE, P.REPORT_VIEW, P.REPORT_EXPORT, P.ADV_APPROVE, P.PAYITEM_APPROVE, P.EXPENSE_VIEW,
+        P.HR_VIEW,
+    },
+    # Admin: tài khoản, quyền, danh mục; không mặc nhiên sửa lương đã chốt
+    Role.ADMIN: {
+        P.USER_MANAGE, P.MASTER_MANAGE, P.CATALOG_VIEW, P.CATALOG_MANAGE, P.AUDIT_VIEW, P.ATT_VIEW,
+        P.PERIOD_VIEW, P.REPORT_VIEW, P.IMPORT, P.OPS_CATALOG, P.FLEET_MANAGE, P.SETTINGS, P.TRACK_VIEW,
+        P.HR_VIEW, P.HR_MANAGE, P.TASK_MANAGE,
+    },
+}
+
+# Vai trò được thấy toàn bộ tài xế; Quản lý / điều độ / trưởng ca bị giới hạn theo đội; Tài xế chỉ thấy mình.
+ALL_SCOPE_ROLES = {Role.ACCOUNTANT, Role.CLOSER, Role.ADMIN, Role.CASHIER, Role.HR}
+TEAM_SCOPE_ROLES = {Role.MANAGER, Role.DISPATCHER, Role.SHIFT_LEAD}
+
+
+def has_perm(user: User | None, perm: str) -> bool:
+    return bool(user) and perm in ROLE_PERMS.get(user.role, set())
+
+
+def require_perm(user: User, *perms: str) -> None:
+    if not any(has_perm(user, p) for p in perms):
+        raise Forbidden("Bạn không có quyền thực hiện thao tác này")
+
+
+@dataclass
+class DataScope:
+    all: bool = False
+    team_ids: tuple[int, ...] = ()
+    driver_id: int | None = None
+
+    def apply(self, stmt, driver_id_col, driver_team_col=None):
+        """Lọc câu truy vấn theo phạm vi. driver_team_col: cột Driver.team_id nếu đã join."""
+        if self.all:
+            return stmt
+        if self.driver_id is not None:
+            return stmt.where(driver_id_col == self.driver_id)
+        if self.team_ids:
+            # Đội mình phụ trách + tài xế chưa xếp đội (để không "mất" dữ liệu của tài xế mới tạo)
+            sub = select(Driver.id).where(or_(Driver.team_id.in_(self.team_ids), Driver.team_id.is_(None)))
+            return stmt.where(driver_id_col.in_(sub))
+        return stmt.where(driver_id_col == -1)
+
+    def allows_driver(self, driver: Driver) -> bool:
+        if self.all:
+            return True
+        if self.driver_id is not None:
+            return driver.id == self.driver_id
+        return driver.team_id is None or driver.team_id in self.team_ids
+
+
+def data_scope(user: User) -> DataScope:
+    if user.role in ALL_SCOPE_ROLES:
+        return DataScope(all=True)
+    if user.role == Role.DRIVER:
+        d = db.session.scalar(select(Driver).where(Driver.user_id == user.id))
+        return DataScope(driver_id=d.id if d else -1)
+    if user.role in TEAM_SCOPE_ROLES:
+        ids = db.session.scalars(select(ManagerScope.team_id).where(ManagerScope.user_id == user.id)).all()
+        # Chưa được giao đội nào = phụ trách toàn công ty (công ty nhỏ không chia đội)
+        return DataScope(team_ids=tuple(ids)) if ids else DataScope(all=True)
+    return DataScope()
+
+
+def ensure_driver_in_scope(user: User, driver: Driver) -> None:
+    """Ngoài phạm vi trả 404 để không lộ sự tồn tại của dữ liệu (T14)."""
+    if not data_scope(user).allows_driver(driver):
+        raise NotFound("Không tìm thấy dữ liệu")
+
+
+def current_driver(user: User) -> Driver:
+    d = db.session.scalar(select(Driver).where(Driver.user_id == user.id))
+    if not d:
+        raise Forbidden("Tài khoản chưa được liên kết với hồ sơ tài xế")
+    return d
+
+
+def current_user() -> User:
+    user = getattr(g, "user", None)
+    if user is None:
+        raise Unauthorized("Chưa xác thực")
+    return user
+
+
+def _authenticate_bearer() -> User:
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        raise Unauthorized("Thiếu access token")
+    try:
+        claims = jwt_decode(header[7:])
+    except jwt.ExpiredSignatureError as exc:
+        raise Unauthorized("Access token đã hết hạn", code="TOKEN_EXPIRED") from exc
+    except jwt.PyJWTError as exc:
+        raise Unauthorized("Access token không hợp lệ", code="TOKEN_INVALID") from exc
+    from flask import current_app
+
+    tenant = current_app.config.get("TENANT_CODE")
+    if tenant and claims.get("tid") and claims["tid"] != tenant:
+        raise Unauthorized("Phiên đăng nhập thuộc công ty khác", code="TENANT_MISMATCH")
+    sess = db.session.scalar(select(AuthSession).where(AuthSession.sid == claims["sid"]))
+    if sess is None or sess.revoked_at is not None:
+        raise Unauthorized("Phiên đăng nhập đã bị thu hồi", code="SESSION_REVOKED")
+    user = db.session.get(User, int(claims["sub"]))
+    if user is None or not user.is_active:
+        raise Unauthorized("Tài khoản không hoạt động", code="ACCOUNT_LOCKED")
+    g.session_sid = sess.sid
+    return user
+
+
+def jwt_decode(token: str) -> dict:
+    from .security import decode_access_token
+
+    return decode_access_token(token)
+
+
+def api_auth(*perms: str):
+    """Decorator cho API: xác thực Bearer và (tùy chọn) kiểm tra quyền."""
+
+    def deco(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            g.user = _authenticate_bearer()
+            if perms:
+                require_perm(g.user, *perms)
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    return deco
