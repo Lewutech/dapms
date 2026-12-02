@@ -63,7 +63,14 @@ jobs:
         with:
           p12-file-base64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
           p12-password: ${{ secrets.P12_PASSWORD }}
-
+      - name: Verify Apple Distribution identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== Signing identities ==="
+          security find-identity -v -p codesigning
+          echo "=== Signing identities in temporary keychain ==="
+          security find-identity -v -p codesigning signing_temp.keychain
       - name: Install App Store provisioning profile and prepare export settings
         id: signing
         shell: bash
