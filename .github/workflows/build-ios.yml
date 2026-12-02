@@ -1,3 +1,4 @@
+
 name: Build iOS and Upload TestFlight
 
 on:
@@ -20,11 +21,12 @@ jobs:
   ios-testflight:
     runs-on: macos-15
     timeout-minutes: 60
+
     env:
       API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || 'https://tmsdemo.lewutech.vn' }}
       IOS_BUNDLE_ID: vn.lewutech.dapms
-      ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
       PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+      ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
 
     steps:
       - name: Checkout source
@@ -32,14 +34,6 @@ jobs:
 
       - name: Check required secrets
         shell: bash
-        run: |
-          set -euo pipefail
-          for name in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_BASE64; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Thiếu GitHub Secret: ${name}"
-              exit 1
-            fi
-          done
         env:
           BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
@@ -47,6 +41,22 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+
+          for name in \
+            BUILD_CERTIFICATE_BASE64 \
+            P12_PASSWORD \
+            BUILD_PROVISION_PROFILE_BASE64 \
+            APP_STORE_CONNECT_KEY_ID \
+            APP_STORE_CONNECT_ISSUER_ID \
+            APP_STORE_CONNECT_API_KEY_BASE64
+          do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Thiếu GitHub Secret: $name"
+              exit 1
+            fi
+          done
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -56,80 +66,280 @@ jobs:
 
       - name: Generate native iOS project
         working-directory: mobile
-        run: flutter create --platforms=ios --org vn.lewutech --project-name dapms .
+        run: |
+          flutter create \
+            --platforms=ios \
+            --org vn.lewutech \
+            --project-name dapms .
 
       - name: Import Apple Distribution certificate
+        id: certs
         uses: Apple-Actions/import-codesign-certs@v7
         with:
           p12-file-base64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
           p12-password: ${{ secrets.P12_PASSWORD }}
-      - name: Verify Apple Distribution identity
+
+      - name: Verify Apple Distribution certificate
         shell: bash
+        env:
+          IDENTITIES: ${{ steps.certs.outputs.identities }}
         run: |
           set -euo pipefail
-          echo "=== Signing identities ==="
-          security find-identity -v -p codesigning
-          echo "=== Signing identities in temporary keychain ==="
-          security find-identity -v -p codesigning signing_temp.keychain
-      - name: Install App Store provisioning profile and prepare export settings
-        id: signing
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          PROFILE="$RUNNER_TEMP/DAPMS_App_Store_Profile.mobileprovision"
-          printf '%s' "$PROFILE_BASE64" | base64 --decode > "$PROFILE"
-          security cms -D -i "$PROFILE" > "$RUNNER_TEMP/profile.plist"
 
-          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$RUNNER_TEMP/profile.plist")
-          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$RUNNER_TEMP/profile.plist")
-          PROFILE_APP_ID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/profile.plist")
-          PROFILE_TEAM_ID=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$RUNNER_TEMP/profile.plist")
+          echo "Kiểm tra Apple Distribution identity..."
 
-          if [[ "$PROFILE_APP_ID" != "$PROFILE_TEAM_ID.$IOS_BUNDLE_ID" ]]; then
-            echo "::error::Provisioning Profile không khớp Bundle ID. Profile: $PROFILE_APP_ID; cần: $PROFILE_TEAM_ID.$IOS_BUNDLE_ID"
+          echo "$IDENTITIES" | jq .
+
+          if ! echo "$IDENTITIES" | jq -e \
+            'any(.[]; .name | startswith("Apple Distribution:"))' >/dev/null
+          then
+            echo "::error::Không tìm thấy Apple Distribution identity hợp lệ trong P12."
+            echo "::error::P12 cần chứa cả certificate và private key."
             exit 1
           fi
 
-          cp "$PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
-          export PROFILE_NAME IOS_BUNDLE_ID PROFILE_TEAM_ID
-          python3 - <<'PY'
-          import os, plistlib
-          p = {
-            "method": "app-store",
-            "destination": "export",
-            "signingStyle": "manual",
-            "teamID": os.environ["PROFILE_TEAM_ID"],
-            "signingCertificate": "Apple Distribution",
-            "provisioningProfiles": {os.environ["IOS_BUNDLE_ID"]: os.environ["PROFILE_NAME"]},
-            "stripSwiftSymbols": True,
-            "uploadSymbols": True,
-          }
-          with open(os.environ["RUNNER_TEMP"] + "/ExportOptions.plist", "wb") as f:
-            plistlib.dump(p, f)
-          PY
-          echo "profile_name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
-          echo "team_id=$PROFILE_TEAM_ID" >> "$GITHUB_OUTPUT"
-          echo "Đã xác nhận profile cho $IOS_BUNDLE_ID (Team ID lấy từ profile)."
+          echo "Đã tìm thấy Apple Distribution identity."
+
+      - name: Install App Store provisioning profile
+        id: signing
+        shell: bash
         env:
           PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
           IOS_BUNDLE_ID: vn.lewutech.dapms
+        run: |
+          set -euo pipefail
 
-      - name: Set iOS app identity
+          PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILE_DIR"
+
+          PROFILE="$RUNNER_TEMP/DAPMS_App_Store_Profile.mobileprovision"
+
+          printf '%s' "$PROFILE_BASE64" | base64 --decode > "$PROFILE"
+
+          security cms -D -i "$PROFILE" > "$RUNNER_TEMP/profile.plist"
+
+          PROFILE_UUID=$(
+            /usr/libexec/PlistBuddy \
+              -c 'Print UUID' \
+              "$RUNNER_TEMP/profile.plist"
+          )
+
+          PROFILE_NAME=$(
+            /usr/libexec/PlistBuddy \
+              -c 'Print Name' \
+              "$RUNNER_TEMP/profile.plist"
+          )
+
+          PROFILE_APP_ID=$(
+            /usr/libexec/PlistBuddy \
+              -c 'Print :Entitlements:application-identifier' \
+              "$RUNNER_TEMP/profile.plist"
+          )
+
+          PROFILE_TEAM_ID=$(
+            /usr/libexec/PlistBuddy \
+              -c 'Print :TeamIdentifier:0' \
+              "$RUNNER_TEMP/profile.plist"
+          )
+
+          echo "Profile name: $PROFILE_NAME"
+          echo "Profile UUID: $PROFILE_UUID"
+          echo "Team ID: $PROFILE_TEAM_ID"
+          echo "App ID: $PROFILE_APP_ID"
+
+          if [[ "$PROFILE_APP_ID" != "$PROFILE_TEAM_ID.$IOS_BUNDLE_ID" ]]; then
+            echo "::error::Provisioning Profile không khớp Bundle ID."
+            echo "Profile: $PROFILE_APP_ID"
+            echo "Expected: $PROFILE_TEAM_ID.$IOS_BUNDLE_ID"
+            exit 1
+          fi
+
+          cp "$PROFILE" "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
+
+          {
+            echo "PROFILE_UUID=$PROFILE_UUID"
+            echo "PROFILE_NAME=$PROFILE_NAME"
+            echo "PROFILE_TEAM_ID=$PROFILE_TEAM_ID"
+          } >> "$GITHUB_ENV"
+
+          echo "profile_uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
+          echo "profile_name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
+          echo "team_id=$PROFILE_TEAM_ID" >> "$GITHUB_OUTPUT"
+
+          echo "Đã cài provisioning profile thành công."
+
+      - name: Configure iOS manual code signing
+        working-directory: mobile
+        shell: bash
+        env:
+          IOS_BUNDLE_ID: vn.lewutech.dapms
+        run: |
+          set -euo pipefail
+
+          PROJECT="ios/Runner.xcodeproj/project.pbxproj"
+
+          if [[ ! -f "$PROJECT" ]]; then
+            echo "::error::Không tìm thấy $PROJECT"
+            exit 1
+          fi
+
+          export PROJECT
+          export IOS_BUNDLE_ID
+          export PROFILE_UUID
+          export PROFILE_TEAM_ID
+
+          python3 <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path(os.environ["PROJECT"])
+          content = path.read_text()
+
+          team = os.environ["PROFILE_TEAM_ID"]
+          profile = os.environ["PROFILE_UUID"]
+
+          # Chuyển tất cả cấu hình signing của project sang Manual.
+          content, style_count = re.subn(
+              r"(^\s*CODE_SIGN_STYLE\s*=\s*)[^;]+;",
+              r"\1Manual;",
+              content,
+              flags=re.MULTILINE,
+          )
+
+          if style_count == 0:
+              raise SystemExit(
+                  "Không tìm thấy CODE_SIGN_STYLE trong project.pbxproj"
+              )
+
+          # Gán đúng Team ID.
+          content, team_count = re.subn(
+              r"(^\s*DEVELOPMENT_TEAM\s*=\s*)[^;]*;",
+              lambda m: m.group(1) + team + ";",
+              content,
+              flags=re.MULTILINE,
+          )
+
+          # Nếu project chưa có DEVELOPMENT_TEAM, thêm vào từng cấu hình signing.
+          if team_count == 0:
+              content = re.sub(
+                  r"(^\s*CODE_SIGN_STYLE\s*=\s*Manual;)",
+                  lambda m: m.group(1) + "\n\t\t\t\tDEVELOPMENT_TEAM = " + team + ";",
+                  content,
+                  flags=re.MULTILINE,
+              )
+
+          # Gán Apple Distribution.
+          content, identity_count = re.subn(
+              r'(^\s*CODE_SIGN_IDENTITY\s*=\s*)[^;]*;',
+              r'\1"Apple Distribution";',
+              content,
+              flags=re.MULTILINE,
+          )
+
+          # Gán đúng provisioning profile UUID.
+          content, profile_count = re.subn(
+              r"(^\s*PROVISIONING_PROFILE_SPECIFIER\s*=\s*)[^;]*;",
+              lambda m: m.group(1) + profile + ";",
+              content,
+              flags=re.MULTILINE,
+          )
+
+          # Nếu chưa có hai cài đặt trên, thêm sau CODE_SIGN_STYLE.
+          if identity_count == 0 or profile_count == 0:
+              lines = content.splitlines()
+              result = []
+
+              for line in lines:
+                  result.append(line)
+
+                  if re.search(r"CODE_SIGN_STYLE\s*=\s*Manual;", line):
+                      if identity_count == 0:
+                          result.append(
+                              '\t\t\t\tCODE_SIGN_IDENTITY = "Apple Distribution";'
+                          )
+                      if profile_count == 0:
+                          result.append(
+                              "\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = " + profile + ";"
+                          )
+
+              content = "\n".join(result) + "\n"
+
+          path.write_text(content)
+
+          print("Đã cấu hình Manual Code Signing.")
+          print("Team ID:", team)
+          print("Profile UUID:", profile)
+          print("Signing identity: Apple Distribution")
+          PY
+
+          echo "Kiểm tra cấu hình signing:"
+          grep -E \
+            'CODE_SIGN_STYLE|DEVELOPMENT_TEAM|CODE_SIGN_IDENTITY|PROVISIONING_PROFILE_SPECIFIER' \
+            "$PROJECT" || true
+
+      - name: Set iOS app display name
         working-directory: mobile
         shell: bash
         run: |
           set -euo pipefail
+
           PLIST="ios/Runner/Info.plist"
-          # flutter create was run with --org vn.lewutech --project-name dapms,
-          # so the Runner bundle ID is already vn.lewutech.dapms.
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName DAPMS' "$PLIST" 2>/dev/null || \
-            /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string DAPMS' "$PLIST"
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleName DAPMS' "$PLIST" 2>/dev/null || true
+
+          /usr/libexec/PlistBuddy \
+            -c 'Set :CFBundleDisplayName DAPMS' \
+            "$PLIST" 2>/dev/null || \
+          /usr/libexec/PlistBuddy \
+            -c 'Add :CFBundleDisplayName string DAPMS' \
+            "$PLIST"
+
+          /usr/libexec/PlistBuddy \
+            -c 'Set :CFBundleName DAPMS' \
+            "$PLIST" 2>/dev/null || true
 
       - name: Install Flutter dependencies
         working-directory: mobile
         run: flutter pub get
+
+      - name: Create ExportOptions plist
+        shell: bash
+        env:
+          IOS_BUNDLE_ID: vn.lewutech.dapms
+        run: |
+          set -euo pipefail
+
+          export RUNNER_TEMP
+          export IOS_BUNDLE_ID
+          export PROFILE_UUID
+          export PROFILE_TEAM_ID
+
+          python3 <<'PY'
+          import os
+          import plistlib
+
+          options = {
+              "method": "app-store",
+              "destination": "export",
+              "signingStyle": "manual",
+              "teamID": os.environ["PROFILE_TEAM_ID"],
+              "signingCertificate": "Apple Distribution",
+              "provisioningProfiles": {
+                  os.environ["IOS_BUNDLE_ID"]: os.environ["PROFILE_UUID"]
+              },
+              "stripSwiftSymbols": True,
+              "uploadSymbols": True,
+          }
+
+          path = os.path.join(
+              os.environ["RUNNER_TEMP"],
+              "ExportOptions.plist"
+          )
+
+          with open(path, "wb") as f:
+              plistlib.dump(options, f)
+
+          print("Đã tạo ExportOptions.plist:", path)
+          PY
 
       - name: Build signed IPA
         working-directory: mobile
@@ -137,13 +347,25 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}${{ github.run_attempt }}
         run: |
           set -euo pipefail
+
+          echo "Bắt đầu build DAPMS iOS..."
+
           flutter build ipa --release \
             --build-number "$BUILD_NUMBER" \
             --dart-define=API_BASE_URL="$API_BASE_URL" \
             --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
-          test -n "$(find build/ios/ipa -maxdepth 1 -name '*.ipa' -print -quit)"
+
           IPA="$(find build/ios/ipa -maxdepth 1 -name '*.ipa' -print -quit)"
+
+          if [[ -z "$IPA" ]]; then
+            echo "::error::Flutter không tạo được file IPA."
+            exit 1
+          fi
+
           cp "$IPA" build/ios/ipa/DAPMS.ipa
+
+          echo "Đã tạo IPA:"
+          ls -lh build/ios/ipa/DAPMS.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
@@ -153,28 +375,20 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Decode App Store Connect API key
-        id: asc-key
-        shell: bash
-        env:
-          ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
-        run: |
-          set -euo pipefail
-          KEY_PATH="$RUNNER_TEMP/AuthKey_${{ secrets.APP_STORE_CONNECT_KEY_ID }}.p8"
-          printf '%s' "$ASC_KEY_BASE64" | base64 --decode > "$KEY_PATH"
-          chmod 600 "$KEY_PATH"
-          {
-            echo 'private_key<<ASC_PRIVATE_KEY_EOF'
-            cat "$KEY_PATH"
-            echo
-            echo 'ASC_PRIVATE_KEY_EOF'
-          } >> "$GITHUB_OUTPUT"
-
       - name: Upload to TestFlight
         uses: Apple-Actions/upload-testflight-build@v5
         with:
           app-path: mobile/build/ios/ipa/DAPMS.ipa
           issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           api-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          api-private-key: ${{ steps.asc-key.outputs.private_key }}
+          api-private-key: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 != '' && steps.asc-key.outputs.private_key || '' }}
           wait-for-processing: 'false'
+
+      - name: Cleanup signing files
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          rm -f "$RUNNER_TEMP/DAPMS_App_Store_Profile.mobileprovision"
+          rm -f "$RUNNER_TEMP/profile.plist"
+          rm -f "$RUNNER_TEMP/ExportOptions.plist"
