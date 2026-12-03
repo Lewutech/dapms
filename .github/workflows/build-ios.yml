@@ -1,6 +1,4 @@
-
 name: Build iOS and Upload TestFlight
-
 on:
   workflow_dispatch:
     inputs:
@@ -9,29 +7,23 @@ on:
         required: false
         default: "https://tmsdemo.lewutech.vn"
         type: string
-
 permissions:
   contents: read
-
 concurrency:
   group: dapms-ios-testflight-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
   ios-testflight:
     runs-on: macos-15
     timeout-minutes: 60
-
     env:
       API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || 'https://tmsdemo.lewutech.vn' }}
       IOS_BUNDLE_ID: vn.lewutech.dapms
       PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
       ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
-
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-
       - name: Check required secrets
         shell: bash
         env:
@@ -43,7 +35,6 @@ jobs:
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
         run: |
           set -euo pipefail
-
           for name in \
             BUILD_CERTIFICATE_BASE64 \
             P12_PASSWORD \
@@ -63,6 +54,19 @@ jobs:
         with:
           channel: stable
           cache: true
+
+      - name: Patch Flutter Apple Distribution detection
+        shell: bash
+        run: |
+          set -euo pipefail
+          FILE="$FLUTTER_ROOT/packages/flutter_tools/lib/src/ios/code_signing.dart"
+          if ! grep -Fq 'Develop(ment|er)' "$FILE"; then
+            echo "::error::Không tìm thấy regex cần sửa trong Flutter."
+            exit 1
+          fi
+          sed -i '' 's/Develop(ment|er)//g' "$FILE"
+          echo "Đã sửa Flutter để nhận diện Apple Distribution."
+          grep -n -A 2 '_securityFindIdentityDeveloperIdentityExtractionPattern' "$FILE"
 
       - name: Generate native iOS project
         working-directory: mobile
