@@ -361,23 +361,17 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}${{ github.run_attempt }}
         run: |
           set -euo pipefail
-
           echo "Bắt đầu build DAPMS iOS..."
-
           flutter build ipa --release \
             --build-number "$BUILD_NUMBER" \
             --dart-define=API_BASE_URL="$API_BASE_URL" \
             --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
-
           IPA="$(find build/ios/ipa -maxdepth 1 -name '*.ipa' -print -quit)"
-
           if [[ -z "$IPA" ]]; then
             echo "::error::Flutter không tạo được file IPA."
             exit 1
           fi
-
           cp "$IPA" build/ios/ipa/DAPMS.ipa
-
           echo "Đã tạo IPA:"
           ls -lh build/ios/ipa/DAPMS.ipa
 
@@ -388,6 +382,34 @@ jobs:
           path: mobile/build/ios/ipa/DAPMS.ipa
           if-no-files-found: error
           retention-days: 14
+      
+      - name: Decode App Store Connect API key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${ASC_KEY_BASE64:-}" ]]; then
+            echo "::error::Thiếu APP_STORE_CONNECT_API_KEY_BASE64"
+            exit 1
+          fi
+
+          KEY_FILE="$RUNNER_TEMP/AuthKey.p8"
+
+          printf '%s' "$ASC_KEY_BASE64" | base64 --decode > "$KEY_FILE"
+
+          if [[ ! -s "$KEY_FILE" ]]; then
+            echo "::error::API key giải mã không thành công."
+            exit 1
+          fi
+
+          echo "Đã giải mã App Store Connect API key thành công."
+
+          DELIMITER="$(uuidgen)"
+          {
+            echo "ASC_PRIVATE_KEY<<$DELIMITER"
+            cat "$KEY_FILE"
+            echo "$DELIMITER"
+          } >> "$GITHUB_ENV"
 
       - name: Upload to TestFlight
         uses: Apple-Actions/upload-testflight-build@v5
@@ -395,7 +417,7 @@ jobs:
           app-path: mobile/build/ios/ipa/DAPMS.ipa
           issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           api-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          api-private-key: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 != '' && steps.asc-key.outputs.private_key || '' }}
+          api-private-key: ${{ env.ASC_PRIVATE_KEY }}
           wait-for-processing: 'false'
 
       - name: Cleanup signing files
@@ -406,3 +428,4 @@ jobs:
           rm -f "$RUNNER_TEMP/DAPMS_App_Store_Profile.mobileprovision"
           rm -f "$RUNNER_TEMP/profile.plist"
           rm -f "$RUNNER_TEMP/ExportOptions.plist"
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
