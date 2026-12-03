@@ -1,0 +1,81 @@
+name: Build APK
+# Chạy tay (Actions > Build APK > Run workflow) hoặc tự chạy khi đẩy tag v* -> tạo GitHub Release kèm file APK.
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Máy chủ mặc định của app (HTTPS). Để trống = biến API_BASE_URL của repo hoặc https://tmsdemo.lewutech.vn. Tài xế đổi được trên màn đăng nhập."
+        default: ""
+      release:
+        description: "Tạo GitHub Release v<phiên bản trong pubspec> kèm file APK"
+        type: boolean
+        default: true
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || 'https://tmsdemo.lewutech.vn' }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter create --platforms=android --org vn.dapms --project-name dapms_driver .
+      - run: rm -f test/widget_test.dart
+      - name: Tên app TMS, quyền, chữ ký
+        id: setup
+        run: python3 tool/ci_android_setup.py
+      - run: flutter pub get
+      - name: Icon ứng dụng
+        run: dart run flutter_launcher_icons
+      - name: Build APK
+        run: flutter build apk --release --dart-define=API_BASE_URL=$API_BASE_URL
+      - name: Đặt tên file
+        id: name
+        run: |
+          V=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)
+          F="TMS-v${V}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$F"
+          sha256sum "$F" > "$F.sha256"
+          echo "file=$F" >> "$GITHUB_OUTPUT"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tms-apk
+          path: |
+            mobile/${{ steps.name.outputs.file }}
+            mobile/${{ steps.name.outputs.file }}.sha256
+      - name: GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.name.outputs.version) }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          name: TMS v${{ steps.name.outputs.version }}
+          files: |
+            mobile/${{ steps.name.outputs.file }}
+            mobile/${{ steps.name.outputs.file }}.sha256
+          body: |
+            **TMS – ứng dụng tài xế** v${{ steps.name.outputs.version }} · máy chủ mặc định `${{ env.API_BASE_URL }}` (đổi được ở màn đăng nhập: *Máy chủ · Đổi*)
+
+            - Tên ứng dụng **TMS**, icon mới
+            - Đăng nhập theo **Mã số thuế công ty** (để trống = công ty gốc)
+            - Nhận lệnh phải đang trong ca; check-out tự trả lệnh chưa chạy; báo mốc sai vị trí được ghi nhận
+
+            Cài đặt: tải file `.apk` bên dưới trên điện thoại Android → mở → cho phép "cài ứng dụng không rõ nguồn".
+            ${{ steps.setup.outputs.signed == 'true' && 'Ký bằng khóa phát hành cố định: cài đè lên bản trước được.' || '⚠️ Bản này ký bằng khóa tạm: nếu máy đã có bản cũ, gỡ bản cũ trước khi cài.' }}

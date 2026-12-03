@@ -1,0 +1,102 @@
+# Triển khai: docker compose --env-file .env up -d --build
+# DB chỉ nằm trong mạng nội bộ, không publish port ra ngoài.
+name: dapms
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build: ../backend
+    env_file: .env
+    # Một công ty: migration DB chính. Nhiều công ty (MULTI_TENANT=1): tạo DB console, đăng ký DB cũ,
+    # migration cho mọi công ty.
+    command: ["sh", "-c", "if [ \"$${MULTI_TENANT:-0}\" = 1 ]; then flask --app wsgi:console_app tenants init; else flask --app wsgi db upgrade; fi"]
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [internal]
+    restart: "no"
+
+  api:
+    build: ../backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    networks: [internal]
+    expose: ["8000"]
+    volumes:
+      - uploads:/data/uploads
+
+  # Cảnh báo định kỳ (giấy tờ hết hạn, bảo trì, cắt máng, lệnh chưa nhận, quên check-out, tạm ứng quá hạn)
+  # + xóa vị trí GPS quá hạn lưu. Không cần cron trên máy chủ.
+  scheduler:
+    build: ../backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    networks: [internal]
+    volumes:
+      - uploads:/data/uploads
+      - backups:/data/backups
+    # 15 phút / lần: cảnh báo; nhiều công ty thì kiểm tra sao lưu tự động hằng ngày (sau BACKUP_HOUR giờ)
+    command: ["sh", "-c", "while true; do if [ \"$${MULTI_TENANT:-0}\" = 1 ]; then flask --app wsgi:console_app tenants run-alerts; flask --app wsgi:console_app tenants backup --due; else flask --app wsgi run-alerts; fi || true; sleep 900; done"]
+    healthcheck:
+      disable: true
+
+  # Console quản lý công ty (tenant): tiến trình riêng, chỉ nghe trên IP nội bộ của máy chủ (CONSOLE_BIND),
+  # không đi qua tên miền / nginx công khai. Bật bằng COMPOSE_PROFILES=console trong .env.
+  console:
+    build: ../backend
+    restart: unless-stopped
+    profiles: ["console"]
+    env_file: .env
+    environment:
+      CONSOLE_ONLY: "1"
+      GUNICORN_WORKERS: "2"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    networks: [internal]
+    ports:
+      - "${CONSOLE_BIND:-127.0.0.1}:${CONSOLE_PORT:-8020}:8000"
+    volumes:
+      - uploads:/data/uploads
+      - backups:/data/backups
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SERVER_NAME: ${SERVER_NAME}
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./certs:/etc/nginx/certs:ro
+      - ./certbot:/var/www/certbot:ro
+    networks: [internal]
+
+volumes:
+  pgdata:
+  uploads:
+  backups:  # sao lưu từng công ty (console)
+
+networks:
+  internal:

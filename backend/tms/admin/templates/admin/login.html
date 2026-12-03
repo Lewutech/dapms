@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Đăng nhập · {{ BRAND.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('admin.static', filename='admin.css') }}">
+  {% if BRAND.logo_ver %}<link rel="icon" href="{{ url_for('admin.brand_logo', v=BRAND.logo_ver) }}">{% endif %}
+  {% include "admin/_brand.html" %}
+</head>
+{% from "admin/_brand.html" import logo with context %}
+<body class="login">
+  <form class="card" method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="lhead">{{ logo() }}<div><h1>{{ BRAND.name }}</h1>
+      <div class="slogan">{{ BRAND.slogan or 'Hệ thống quản lý vận tải container' }}</div></div></div>
+    {% if TENANT_CODE %}<p class="sub">MST {{ TENANT_CODE }}{% if not TENANT_VIA_DOMAIN %} · <a href="/">Đổi công ty</a>{% endif %}</p>{% endif %}
+    {% if NOTICE %}<div class="flash {{ 'error' if NOTICE.level == 'danger' else ('success' if NOTICE.level == 'success' else 'info') }}">{{ NOTICE.text }}</div>{% endif %}
+    {% with msgs = get_flashed_messages(with_categories=true) %}
+      {% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+    {% endwith %}
+    <div class="grid">
+      <label>Tên đăng nhập <input name="username" autocomplete="username" required autofocus value="{{ request.args.get('username', '') }}"></label>
+      <label>Mật khẩu <input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn" type="submit">Đăng nhập</button>
+    </div>
+  </form>
+</body>
+</html>
