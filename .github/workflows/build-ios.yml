@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           FILE="$FLUTTER_ROOT/packages/flutter_tools/lib/src/ios/code_signing.dart"
-          python3 - "$FILE" <<'PY'
+          thon3 - "$FILE" <<''
           import sys
           from pathlib import Path
           path = Path(sys.argv[1])
@@ -100,7 +100,7 @@ jobs:
                   print(line)
               elif 'r"^\\s*\\d+' in line or 'r\'^\\s*\\d+' in line:
                   print(line)
-          PY
+          
           grep -n -A 2 '_securityFindIdentityDeveloperIdentityExtractionPattern' "$FILE"
 
       - name: Generate native iOS project
@@ -210,27 +210,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           echo "=== Signing identities ==="
           security find-identity -v -p codesigning
-
           echo "=== Decode profile ==="
           security cms -D \
             -i "$RUNNER_TEMP/DAPMS_App_Store_Profile.mobileprovision" \
             -o "$RUNNER_TEMP/profile-check.plist"
-
           echo "=== Compare certificates ==="
-
-          python3 - "$RUNNER_TEMP/profile-check.plist" <<'PY'
+          thon3 - "$RUNNER_TEMP/profile-check.plist" <<''
           import plistlib
           import hashlib
           import subprocess
           import re
           import sys
-
           with open(sys.argv[1], "rb") as f:
               profile = plistlib.load(f)
-
           print("Profile:", profile.get("Name"))
           print("Team:", profile.get("TeamIdentifier"))
           print("App ID:", profile.get("Entitlements", {}).get("application-identifier"))
@@ -260,8 +254,8 @@ jobs:
           if not matched:
               raise SystemExit("ERROR: Certificate không khớp profile.")
           print("SUCCESS: Certificate và profile khớp nhau.")
-          PY      
-     
+          PY
+                
       - name: Configure iOS manual code signing
         working-directory: mobile
         shell: bash
@@ -278,7 +272,7 @@ jobs:
             exit 1
           fi
 
-          python3 - "$PROJECT" "$PROFILE_TEAM_ID" "$PROFILE_UUID" <<'PY'
+          thon3 - "$PROJECT" "$PROFILE_TEAM_ID" "$PROFILE_UUID" <<''
           import re
           import sys
           from pathlib import Path
@@ -365,7 +359,7 @@ jobs:
 
           path.write_text(text)
           print("Đã cấu hình signing riêng cho Runner Release.")
-          PY
+          
 
       - name: Set iOS app display name
         working-directory: mobile
@@ -402,7 +396,7 @@ jobs:
           export PROFILE_UUID
           export PROFILE_TEAM_ID
 
-          python3 <<'PY'
+          thon3 <<''
           import os
           import plistlib
 
@@ -428,7 +422,7 @@ jobs:
               plistlib.dump(options, f)
 
           print("Đã tạo ExportOptions.plist:", path)
-          PY
+          
 
       - name: Diagnose macOS signing identities
         shell: bash
