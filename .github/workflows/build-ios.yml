@@ -54,7 +54,26 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Inspect Flutter code signing detection
+        shell: bash
+        run: |
+          set -euo pipefail
 
+          FILE="$FLUTTER_ROOT/packages/flutter_tools/lib/src/ios/code_signing.dart"
+
+          echo "=== Flutter version ==="
+          flutter --version
+
+          echo "=== Identity extraction pattern ==="
+          grep -n -A 5 -B 3 \
+            '_securityFindIdentityDeveloperIdentityExtractionPattern' \
+            "$FILE" || true
+
+          echo "=== All Develop patterns ==="
+          grep -n 'Develop' "$FILE" || true
+
+          echo "=== Distribution references ==="
+          grep -n 'Distribution' "$FILE" || true
       - name: Patch Flutter Apple Distribution detection
         shell: bash
         run: |
@@ -89,19 +108,6 @@ jobs:
                   print(line)
           PY
 
-          grep -n -A 2 '_securityFindIdentityDeveloperIdentityExtractionPattern' "$FILE"
-
-      - name: Patch Flutter Apple Distribution detection
-        shell: bash
-        run: |
-          set -euo pipefail
-          FILE="$FLUTTER_ROOT/packages/flutter_tools/lib/src/ios/code_signing.dart"
-          if ! grep -Fq 'Develop(ment|er)' "$FILE"; then
-            echo "::error::Không tìm thấy regex cần sửa trong Flutter."
-            exit 1
-          fi
-          sed -i '' 's/Develop(ment|er)//g' "$FILE"
-          echo "Đã sửa Flutter để nhận diện Apple Distribution."
           grep -n -A 2 '_securityFindIdentityDeveloperIdentityExtractionPattern' "$FILE"
 
       - name: Generate native iOS project
