@@ -58,20 +58,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           FILE="$FLUTTER_ROOT/packages/flutter_tools/lib/src/ios/code_signing.dart"
-
           echo "=== Flutter version ==="
           flutter --version
-
           echo "=== Identity extraction pattern ==="
           grep -n -A 5 -B 3 \
             '_securityFindIdentityDeveloperIdentityExtractionPattern' \
             "$FILE" || true
-
           echo "=== All Develop patterns ==="
           grep -n 'Develop' "$FILE" || true
-
           echo "=== Distribution references ==="
           grep -n 'Distribution' "$FILE" || true
       - name: Patch Flutter Apple Distribution detection
@@ -79,7 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           FILE="$FLUTTER_ROOT/packages/flutter_tools/lib/src/ios/code_signing.dart"
-          thon3 - "$FILE" <<''
+          python3 - "$FILE" <<''
           import sys
           from pathlib import Path
           path = Path(sys.argv[1])
@@ -100,7 +95,7 @@ jobs:
                   print(line)
               elif 'r"^\\s*\\d+' in line or 'r\'^\\s*\\d+' in line:
                   print(line)
-          
+          PY
           grep -n -A 2 '_securityFindIdentityDeveloperIdentityExtractionPattern' "$FILE"
 
       - name: Generate native iOS project
@@ -124,11 +119,8 @@ jobs:
           IDENTITIES: ${{ steps.certs.outputs.identities }}
         run: |
           set -euo pipefail
-
           echo "Kiểm tra Apple Distribution identity..."
-
           echo "$IDENTITIES" | jq .
-
           if ! echo "$IDENTITIES" | jq -e \
             'any(.[]; .name | startswith("Apple Distribution:"))' >/dev/null
           then
@@ -136,7 +128,6 @@ jobs:
             echo "::error::P12 cần chứa cả certificate và private key."
             exit 1
           fi
-
           echo "Đã tìm thấy Apple Distribution identity."
 
       - name: Install App Store provisioning profile
@@ -147,16 +138,11 @@ jobs:
           IOS_BUNDLE_ID: vn.lewutech.dapms
         run: |
           set -euo pipefail
-
           PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
           mkdir -p "$PROFILE_DIR"
-
           PROFILE="$RUNNER_TEMP/DAPMS_App_Store_Profile.mobileprovision"
-
           printf '%s' "$PROFILE_BASE64" | base64 --decode > "$PROFILE"
-
           security cms -D -i "$PROFILE" > "$RUNNER_TEMP/profile.plist"
-
           PROFILE_UUID=$(
             /usr/libexec/PlistBuddy \
               -c 'Print UUID' \
@@ -168,43 +154,35 @@ jobs:
               -c 'Print Name' \
               "$RUNNER_TEMP/profile.plist"
           )
-
           PROFILE_APP_ID=$(
             /usr/libexec/PlistBuddy \
               -c 'Print :Entitlements:application-identifier' \
               "$RUNNER_TEMP/profile.plist"
           )
-
           PROFILE_TEAM_ID=$(
             /usr/libexec/PlistBuddy \
               -c 'Print :TeamIdentifier:0' \
               "$RUNNER_TEMP/profile.plist"
           )
-
           echo "Profile name: $PROFILE_NAME"
           echo "Profile UUID: $PROFILE_UUID"
           echo "Team ID: $PROFILE_TEAM_ID"
           echo "App ID: $PROFILE_APP_ID"
-
           if [[ "$PROFILE_APP_ID" != "$PROFILE_TEAM_ID.$IOS_BUNDLE_ID" ]]; then
             echo "::error::Provisioning Profile không khớp Bundle ID."
             echo "Profile: $PROFILE_APP_ID"
             echo "Expected: $PROFILE_TEAM_ID.$IOS_BUNDLE_ID"
             exit 1
           fi
-
           cp "$PROFILE" "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
-
           {
             echo "PROFILE_UUID=$PROFILE_UUID"
             echo "PROFILE_NAME=$PROFILE_NAME"
             echo "PROFILE_TEAM_ID=$PROFILE_TEAM_ID"
           } >> "$GITHUB_ENV"
-
           echo "profile_uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
           echo "profile_name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
           echo "team_id=$PROFILE_TEAM_ID" >> "$GITHUB_OUTPUT"
-
           echo "Đã cài provisioning profile thành công."
       - name: Verify certificate and provisioning profile match
         shell: bash
@@ -217,7 +195,7 @@ jobs:
             -i "$RUNNER_TEMP/DAPMS_App_Store_Profile.mobileprovision" \
             -o "$RUNNER_TEMP/profile-check.plist"
           echo "=== Compare certificates ==="
-          thon3 - "$RUNNER_TEMP/profile-check.plist" <<''
+          python3 - "$RUNNER_TEMP/profile-check.plist" <<''
           import plistlib
           import hashlib
           import subprocess
@@ -264,24 +242,19 @@ jobs:
           PROFILE_TEAM_ID: ${{ steps.signing.outputs.team_id }}
         run: |
           set -euo pipefail
-
           PROJECT="ios/Runner.xcodeproj/project.pbxproj"
-
           if [[ ! -f "$PROJECT" ]]; then
             echo "::error::Không tìm thấy project.pbxproj sau flutter create."
             exit 1
           fi
-
-          thon3 - "$PROJECT" "$PROFILE_TEAM_ID" "$PROFILE_UUID" <<''
+          python3 - "$PROJECT" "$PROFILE_TEAM_ID" "$PROFILE_UUID" <<''
           import re
           import sys
           from pathlib import Path
-
           path = Path(sys.argv[1])
           team = sys.argv[2]
           profile = sys.argv[3]
           text = path.read_text()
-
           # Chỉ sửa cấu hình Release của PBXNativeTarget Runner.
           objects = {}
           pattern = re.compile(
@@ -290,7 +263,6 @@ jobs:
           )
           for match in pattern.finditer(text):
               objects[match.group(1)] = match.group(2)
-
           target_id = None
           for oid, body in objects.items():
               if "isa = PBXNativeTarget;" in body and re.search(
@@ -298,10 +270,8 @@ jobs:
               ):
                   target_id = oid
                   break
-
           if not target_id:
               raise SystemExit("Không tìm thấy target Runner.")
-
           target = objects[target_id]
           config_list = re.search(
               r'buildConfigurationList = ([A-F0-9]{24})',
@@ -309,7 +279,6 @@ jobs:
           )
           if not config_list:
               raise SystemExit("Không tìm thấy cấu hình Runner.")
-
           config_body = objects.get(config_list.group(1), "")
           config_ids = re.findall(
               r'([A-F0-9]{24})',
@@ -319,20 +288,17 @@ jobs:
                   re.S
               ).group(1)
           )
-
           found = False
           for config_id in config_ids:
               body = objects.get(config_id, "")
               if not re.search(r'\bname = Release;', body):
                   continue
-
               settings = {
                   "CODE_SIGN_STYLE": "Manual",
                   "DEVELOPMENT_TEAM": team,
                   "CODE_SIGN_IDENTITY": '"Apple Distribution"',
                   "PROVISIONING_PROFILE_SPECIFIER": profile,
               }
-
               for key, value in settings.items():
                   p = rf'(^[ \t]*{key}\s*=\s*)[^;]*;'
                   body, count = re.subn(
@@ -344,10 +310,8 @@ jobs:
 
               objects[config_id] = body
               found = True
-
           if not found:
               raise SystemExit("Không tìm thấy cấu hình Release của Runner.")
-
           for oid, body in objects.items():
               original = re.search(
                   rf'{oid}\s*=\s*\{{(.*?)\n\t\t\}};',
@@ -359,23 +323,20 @@ jobs:
 
           path.write_text(text)
           print("Đã cấu hình signing riêng cho Runner Release.")
-          
+          PY
 
       - name: Set iOS app display name
         working-directory: mobile
         shell: bash
         run: |
           set -euo pipefail
-
           PLIST="ios/Runner/Info.plist"
-
           /usr/libexec/PlistBuddy \
             -c 'Set :CFBundleDisplayName DAPMS' \
             "$PLIST" 2>/dev/null || \
           /usr/libexec/PlistBuddy \
             -c 'Add :CFBundleDisplayName string DAPMS' \
             "$PLIST"
-
           /usr/libexec/PlistBuddy \
             -c 'Set :CFBundleName DAPMS' \
             "$PLIST" 2>/dev/null || true
@@ -390,16 +351,13 @@ jobs:
           IOS_BUNDLE_ID: vn.lewutech.dapms
         run: |
           set -euo pipefail
-
           export RUNNER_TEMP
           export IOS_BUNDLE_ID
           export PROFILE_UUID
           export PROFILE_TEAM_ID
-
-          thon3 <<''
+          python3 <<''
           import os
           import plistlib
-
           options = {
               "method": "app-store",
               "destination": "export",
@@ -412,29 +370,22 @@ jobs:
               "stripSwiftSymbols": True,
               "uploadSymbols": True,
           }
-
           path = os.path.join(
               os.environ["RUNNER_TEMP"],
               "ExportOptions.plist"
           )
-
           with open(path, "wb") as f:
               plistlib.dump(options, f)
-
           print("Đã tạo ExportOptions.plist:", path)
           
-
       - name: Diagnose macOS signing identities
         shell: bash
         run: |
           set -euo pipefail
-
           echo "=== Keychain search list ==="
           security list-keychains -d user
-
           echo "=== All valid code signing identities ==="
           security find-identity -v -p codesigning
-
           echo "=== Apple Distribution certificates ==="
           security find-identity -v -p codesigning | grep -i "Apple Distribution" || true
 
@@ -450,15 +401,11 @@ jobs:
           SCHEME="Runner"
           ARCHIVE="$RUNNER_TEMP/DAPMS.xcarchive"
           EXPORT_DIR="$RUNNER_TEMP/DAPMS-export"
-
           echo "=== Xcode version ==="
           xcodebuild -version
-
           echo "=== Available signing identities ==="
           security find-identity -v -p codesigning
-
           echo "=== Archive iOS application ==="
-
           xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
@@ -470,25 +417,19 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             MARKETING_VERSION="1.0.0" \
             archive
-
           echo "=== Export IPA ==="
-
           xcodebuild \
             -exportArchive \
             -archivePath "$ARCHIVE" \
             -exportPath "$EXPORT_DIR" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
-
           IPA="$(find "$EXPORT_DIR" -maxdepth 1 -name '*.ipa' -print -quit)"
-
           if [[ -z "$IPA" ]]; then
             echo "::error::Xcode không tạo được IPA."
             exit 1
           fi
-
           mkdir -p build/ios/ipa
           cp "$IPA" build/ios/ipa/DAPMS.ipa
-
           echo "=== IPA created ==="
           ls -lh build/ios/ipa/DAPMS.ipa
 
@@ -504,23 +445,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           if [[ -z "${ASC_KEY_BASE64:-}" ]]; then
             echo "::error::Thiếu APP_STORE_CONNECT_API_KEY_BASE64"
             exit 1
           fi
-
           KEY_FILE="$RUNNER_TEMP/AuthKey.p8"
-
           printf '%s' "$ASC_KEY_BASE64" | base64 --decode > "$KEY_FILE"
-
           if [[ ! -s "$KEY_FILE" ]]; then
             echo "::error::API key giải mã không thành công."
             exit 1
           fi
-
           echo "Đã giải mã App Store Connect API key thành công."
-
           DELIMITER="$(uuidgen)"
           {
             echo "ASC_PRIVATE_KEY<<$DELIMITER"
