@@ -304,7 +304,17 @@ jobs:
               plistlib.dump(options, f)
           print("Đã tạo ExportOptions.plist:", path)
           PY
-
+      - name: Select Xcode with iOS 26+ SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          XCODE_APP="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -n "$XCODE_APP" ]]; then
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcodebuild -showsdks
       - name: Build signed IPA with Xcode
         working-directory: mobile
         shell: bash
