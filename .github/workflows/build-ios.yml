@@ -174,90 +174,87 @@ jobs:
           set -euo pipefail
           PROJECT="ios/Runner.xcodeproj/project.pbxproj"
           if [[ ! -f "$PROJECT" ]]; then
-            echo "::error::Không tìm thấy $PROJECT"
-            exit 1
+             echo "::error::Không tìm thấy $PROJECT"
+             exit 1
           fi
           python3 - "$PROJECT" "$PROFILE_TEAM_ID" "$PROFILE_UUID" <<'PY'
-          import re, sys
+          import re
+          import sys
           from pathlib import Path
-
           path = Path(sys.argv[1])
           team = sys.argv[2]
           profile = sys.argv[3]
           text = path.read_text()
-
-          runner_block_match = re.search(
-              r'^\t\t[A-F0-9]{24}\s*/\*\s*Runner\s*\*/\s*=\s*\{.*?^\t\t\};',
+          runner_match = re.search(
+              r'^\t\t97C146ED1CF9000F007C117D\s*/\*\s*Runner\s*\*/\s*=\s*\{.*?productType\s*=\s*"com\.apple\.product-type\.application";',
               text,
               re.S | re.M,
           )
-          if not runner_block_match:
-              for m in re.finditer(r'^\t\t[A-F0-9]{24}[^{]*=\s*\{.*?^\t\t\};', text, re.S | re.M):
-                  block = m.group(0)
-                  if "isa = PBXNativeTarget;" in block and re.search(r'\bname\s*=\s*Runner\b', block):
-                      runner_block_match = m
-                      break
-
-          if not runner_block_match:
-              raise SystemExit("Không tìm thấy block target Runner trong project.pbxproj.")
-
-          runner_block = runner_block_match.group(0)
-          config_list_match = re.search(r'\bbuildConfigurationList\s*=\s*([A-F0-9]{24})\b', runner_block)
-          if not config_list_match:
-              raise SystemExit("Không tìm thấy buildConfigurationList trong block target Runner.")
-
-          config_list_id = config_list_match.group(1)
-
-          cfg_list_block_match = re.search(
-              rf'^\t\t{config_list_id}\b.*?buildConfigurations\s*=\s*\((.*?)\);',
-              text,
-              re.S | re.M,
-          )
-          if not cfg_list_block_match:
-              raise SystemExit(f"Không tìm thấy XCConfigurationList {config_list_id}.")
-
-          config_ids = re.findall(r'\b([A-F0-9]{24})\b', cfg_list_block_match.group(1))
-          settings = {
-              "CODE_SIGN_STYLE": "Manual",
-              "DEVELOPMENT_TEAM": team,
-              "CODE_SIGN_IDENTITY": '"Apple Distribution"',
-              "PROVISIONING_PROFILE_SPECIFIER": f'"{profile}"',
-          }
-
-          updated = 0
-          for cid in config_ids:
-              cfg_match = re.search(
-                  rf'(^\t\t{cid}\b.*?)(^\t\t\}};)',
+          if not runner_match:
+              runner_match = re.search(
+                  r'^\t\t[A-F0-9]{24}[^\n]*=\s*\{.*?isa\s*=\s*PBXNativeTarget;.*?name\s*=\s*Runner\b.*?productType\s*=\s*"com\.apple\.product-type\.application";',
                   text,
                   re.S | re.M,
               )
-              if not cfg_match:
-                  continue
-              head, body = cfg_match.group(1), cfg_match.group(2)
-              if not re.search(r'\bname\s*=\s*Release\b', head):
-                  continue
-
-              new_head = head
-              for key, val in settings.items():
-                  pat = rf'(^\t+\s*{re.escape(key)}\s*=\s*)[^;]*;'
-                  new_head, cnt = re.subn(pat, lambda m, v=val: f"{m.group(1)}{v};", new_head, flags=re.M)
-                  if cnt == 0:
-                      new_head = re.sub(
+           if not runner_match:
+               raise SystemExit("Không tìm thấy PBXNativeTarget Runner.")
+           config_list_match = re.search(
+                r'\bbuildConfigurationList\s*=\s*([A-F0-9]{24})\b',
+                runner_match.group(0),
+           )
+           if not config_list_match:
+                raise SystemExit("Không tìm thấy buildConfigurationList của Runner.")
+           config_list_id = config_list_match.group(1)
+           cfg_list_match = re.search(
+               rf'^\t\t{config_list_id}\b.*?buildConfigurations\s*=\s*\((.*?)\);',
+               text,
+               re.S | re.M,
+           )
+           if not cfg_list_match:
+                raise SystemExit(f"Không tìm thấy XCConfigurationList {config_list_id}.")
+           config_ids = re.findall(r'\b([A-F0-9]{24})\b', cfg_list_match.group(1))
+           settings = {
+               "CODE_SIGN_STYLE": "Manual",
+               "DEVELOPMENT_TEAM": team,
+               "CODE_SIGN_IDENTITY": '"Apple Distribution"',
+               "PROVISIONING_PROFILE_SPECIFIER": f'"{profile}"',
+           }
+           updated = 0
+           for cid in config_ids:
+               cfg_match = re.search(
+                   rf'(^\t\t{cid}\s*/\*[^*]*\*/\s*=\s*\{{.*?)(^\t\t\}};)',
+                   text,
+                   re.S | re.M,
+               )
+               if not cfg_match:
+                   continue
+               head, tail = cfg_match.group(1), cfg_match.group(2)
+               if not re.search(r'\bname\s*=\s*Release\b', head):
+                   continue
+               new_head = head
+               for key, val in settings.items():
+                   pat = rf'(^\t+\s*{re.escape(key)}\s*=\s*)[^;]*;'
+                   new_head, cnt = re.subn(
+                       pat,
+                       lambda m, v=val: f"{m.group(1)}{v};",
+                       new_head,
+                       flags=re.M,
+                   )
+                   if cnt == 0:
+                       new_head = re.sub(
                           r'(^\t\t\t\};)',
                           rf'\t\t\t\t{key} = {val};\n\1',
                           new_head,
                           count=1,
                           flags=re.M,
-                      )
-              text = text[: cfg_match.start()] + new_head + body + text[cfg_match.end() :]
-              updated += 1
-
-          if updated == 0:
-              raise SystemExit("Không tìm thấy cấu hình Release của Runner.")
-
-          path.write_text(text)
-          print(f"Đã cấu hình signing cho {updated} cấu hình Release của Runner.")
-          PY
+                       )
+                   text = text[: cfg_match.start()] + new_head + tail + text[cfg_match.end() :]
+                   updated += 1
+                if updated == 0:
+                    raise SystemExit("Không tìm thấy cấu hình Release của target Runner.")
+                path.write_text(text)
+                print(f"Đã cấu hình manual signing cho {updated} cấu hình Release của target Runner.")
+                PY
       - name: Set iOS app display name
         working-directory: mobile
         shell: bash
