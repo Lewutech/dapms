@@ -357,15 +357,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ -z "${ASC_KEY_BASE64:-}" ]]; then
+            echo "::error::Thiếu APP_STORE_CONNECT_API_KEY_BASE64"
+            exit 1
+          fi
           KEY_FILE="$RUNNER_TEMP/AuthKey.p8"
-          printf '%s' "$ASC_KEY_BASE64" | base64 --decode > "$KEY_FILE"
-          DELIMITER="$(uuidgen)"
+          printf '%s' "$ASC_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEY_FILE"
+          if [[ ! -s "$KEY_FILE" ]]; then
+            echo "::error::API key giải mã rỗng hoặc sai base64."
+            exit 1
+          fi
+          if ! grep -q "BEGIN PRIVATE KEY" "$KEY_FILE"; then
+            echo "::error::AuthKey.p8 không đúng định dạng PEM private key."
+            exit 1
+          fi
+          DELIMITER="EOF_$(uuidgen)"
           {
             echo "ASC_PRIVATE_KEY<<$DELIMITER"
             cat "$KEY_FILE"
+            echo ""
             echo "$DELIMITER"
           } >> "$GITHUB_ENV"
-
+          echo "Đã ghi ASC_PRIVATE_KEY vào GITHUB_ENV thành công."
       - name: Upload to TestFlight
         uses: Apple-Actions/upload-testflight-build@v5
         with:
