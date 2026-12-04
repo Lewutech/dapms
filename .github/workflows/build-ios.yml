@@ -213,7 +213,72 @@ jobs:
           echo "team_id=$PROFILE_TEAM_ID" >> "$GITHUB_OUTPUT"
 
           echo "Đã cài provisioning profile thành công."
+      - name: Verify certificate and provisioning profile match
+        shell: bash
+        run: |
+          set -euo pipefail
 
+          echo "=== 1. Signing identities ==="
+          security find-identity -v -p codesigning
+
+          echo "=== 2. Compare certificate fingerprints ==="
+          python3 <<'PY'
+          import plistlib
+          import hashlib
+          import subprocess
+          import re
+          from pathlib import Path
+
+          profile_path = Path.home() / "Library/MobileDevice/Provisioning Profiles" / (
+              __import__("os").environ["PROFILE_UUID"] + ".mobileprovision"
+          )
+
+          with open(profile_path, "rb") as f:
+              profile = plistlib.load(f)
+
+          print("Profile:", profile.get("Name"))
+          print("Team:", profile.get("TeamIdentifier"))
+          print("App ID:", profile.get("Entitlements", {}).get("application-identifier"))
+          print("Expiration:", profile.get("ExpirationDate"))
+
+          profile_certs = {
+              hashlib.sha1(cert).hexdigest().upper()
+              for cert in profile.get("DeveloperCertificates", [])
+          }
+
+          result = subprocess.run(
+              ["security", "find-identity", "-v", "-p", "codesigning"],
+              capture_output=True, text=True, check=True
+          )
+
+          identities = re.findall(
+              r'([0-9A-F]{40})\s+"([^"]+)"',
+              result.stdout
+          )
+
+          print("\nCertificates in provisioning profile:")
+          for fingerprint in sorted(profile_certs):
+              print(fingerprint)
+
+          print("\nInstalled valid identities:")
+          for fingerprint, name in identities:
+              match = fingerprint.upper() in profile_certs
+              print(name, fingerprint, "MATCH" if match else "NOT MATCH")
+
+          matched = [
+              (fingerprint, name)
+              for fingerprint, name in identities
+              if fingerprint.upper() in profile_certs
+              and name.startswith("Apple Distribution:")
+          ]
+
+          if not matched:
+              raise SystemExit(
+                  "ERROR: Không có Apple Distribution identity khớp profile."
+              )
+
+          print("\nSUCCESS: Certificate và provisioning profile khớp nhau.")
+          PY
       - name: Configure iOS manual code signing
         working-directory: mobile
         shell: bash
