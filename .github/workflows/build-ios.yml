@@ -59,6 +59,42 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          FILE="$FLUTTER_ROOT/packages/flutter_tools/lib/src/ios/code_signing.dart"
+
+          python3 - "$FILE" <<'PY'
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          content = path.read_text()
+
+          old = r"""r'^\s*\d+\).+"(.+Develop(ment|er).+)"$'"""
+          new = r"""r'^\s*\d+\).+"(.+)"$'"""
+
+          if old in content:
+              content = content.replace(old, new, 1)
+              path.write_text(content)
+              print("PATCH_SUCCESS")
+          elif new in content:
+              print("PATCH_ALREADY_APPLIED")
+          else:
+              raise SystemExit("ERROR: Không tìm thấy regex Flutter cần sửa.")
+
+          print("Kiểm tra regex:")
+          for line in content.splitlines():
+              if "_securityFindIdentityDeveloperIdentityExtractionPattern" in line:
+                  print(line)
+              elif 'r"^\\s*\\d+' in line or 'r\'^\\s*\\d+' in line:
+                  print(line)
+          PY
+
+          grep -n -A 2 '_securityFindIdentityDeveloperIdentityExtractionPattern' "$FILE"
+
+      - name: Patch Flutter Apple Distribution detection
+        shell: bash
+        run: |
+          set -euo pipefail
           FILE="$FLUTTER_ROOT/packages/flutter_tools/lib/src/ios/code_signing.dart"
           if ! grep -Fq 'Develop(ment|er)' "$FILE"; then
             echo "::error::Không tìm thấy regex cần sửa trong Flutter."
