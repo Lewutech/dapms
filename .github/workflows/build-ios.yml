@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   ios-testflight:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || 'https://tmsdemo.lewutech.vn' }}
