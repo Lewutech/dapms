@@ -260,8 +260,8 @@ jobs:
           if not matched:
               raise SystemExit("ERROR: Certificate không khớp profile.")
           print("SUCCESS: Certificate và profile khớp nhau.")
-          PY
-      
+          PY      
+     
       - name: Configure iOS manual code signing
         working-directory: mobile
         shell: bash
@@ -270,100 +270,102 @@ jobs:
           PROFILE_TEAM_ID: ${{ steps.signing.outputs.team_id }}
         run: |
           set -euo pipefail
+
           PROJECT="ios/Runner.xcodeproj/project.pbxproj"
+
+          if [[ ! -f "$PROJECT" ]]; then
+            echo "::error::Không tìm thấy project.pbxproj sau flutter create."
+            exit 1
+          fi
+
           python3 - "$PROJECT" "$PROFILE_TEAM_ID" "$PROFILE_UUID" <<'PY'
           import re
           import sys
           from pathlib import Path
+
           path = Path(sys.argv[1])
           team = sys.argv[2]
           profile = sys.argv[3]
           text = path.read_text()
-          def blocks(source):
-              result = []
-              i = 0
-              while i < len(source):
-                  if source[i] == '{':
-                      start = i
-                      depth = 1
-                      i += 1
-                      while i < len(source) and depth:
-                          if source[i] == '{':
-                              depth += 1
-                          elif source[i] == '}':
-                              depth -= 1
-                          i += 1
-                      if depth == 0:
-                          result.append((start, i, source[start+1:i-1]))
-                  else:
-                      i += 1
-              return result
-          # Tìm PBXNativeTarget tên Runner và lấy ID của target.
+
+          # Chỉ sửa cấu hình Release của PBXNativeTarget Runner.
+          objects = {}
+          pattern = re.compile(
+              r'([A-F0-9]{24})\s*=\s*\{(.*?)\n\t\t\};',
+              re.S
+          )
+          for match in pattern.finditer(text):
+              objects[match.group(1)] = match.group(2)
+
           target_id = None
-          for start, end, body in blocks(text):
-              if re.search(r'\bisa\s*=\s*PBXNativeTarget\s*;', body):
-                  name = re.search(r'\bname\s*=\s*Runner\s*;', body)
-                  product = re.search(r'\bproductName\s*=\s*Runner\s*;', body)
-                  if name or product:
-                      target_id = text[:start].rstrip().splitlines()[-1].strip()
-                      target_id = target_id.removesuffix(' =')
-                      break
+          for oid, body in objects.items():
+              if "isa = PBXNativeTarget;" in body and re.search(
+                  r'\bname = Runner;', body
+              ):
+                  target_id = oid
+                  break
+
           if not target_id:
-              raise SystemExit("ERROR: Không tìm thấy PBXNativeTarget Runner.")
-          # Tìm cấu hình Release thuộc riêng target Runner.
-          target_body = None
-          for start, end, body in blocks(text):
-              if re.search(r'\bisa\s*=\s*XCConfigurationList\s*;', body):
-                  if target_id in body:
-                      match = re.search(
-                          r'buildConfigurations\s*=\s*\((.*?)\);',
-                          body,
-                          re.S
-                      )
-                      if match:
-                          ids = re.findall(r'([A-F0-9]{24})', match.group(1))
-                          for config_id in ids:
-                              for a, b, config in blocks(text):
-                                  if config_id in text[:a].splitlines()[-1]:
-                                      if re.search(r'\bisa\s*=\s*XCBuildConfiguration\s*;', config):
-                                          if re.search(r'\bname\s*=\s*Release\s*;', config):
-                                              target_body = (a, b, config)
-                                              break
-                              if target_body:
-                                  break
-                  if target_body:
-                      break
-          if not target_body:
-              raise SystemExit(
-                  "ERROR: Không tìm thấy cấu hình Release của target Runner."
+              raise SystemExit("Không tìm thấy target Runner.")
+
+          target = objects[target_id]
+          config_list = re.search(
+              r'buildConfigurationList = ([A-F0-9]{24})',
+              target
+          )
+          if not config_list:
+              raise SystemExit("Không tìm thấy cấu hình Runner.")
+
+          config_body = objects.get(config_list.group(1), "")
+          config_ids = re.findall(
+              r'([A-F0-9]{24})',
+              re.search(
+                  r'buildConfigurations = \((.*?)\);',
+                  config_body,
+                  re.S
+              ).group(1)
+          )
+
+          found = False
+          for config_id in config_ids:
+              body = objects.get(config_id, "")
+              if not re.search(r'\bname = Release;', body):
+                  continue
+
+              settings = {
+                  "CODE_SIGN_STYLE": "Manual",
+                  "DEVELOPMENT_TEAM": team,
+                  "CODE_SIGN_IDENTITY": '"Apple Distribution"',
+                  "PROVISIONING_PROFILE_SPECIFIER": profile,
+              }
+
+              for key, value in settings.items():
+                  p = rf'(^[ \t]*{key}\s*=\s*)[^;]*;'
+                  body, count = re.subn(
+                      p, lambda m: m.group(1) + value + ";",
+                      body, flags=re.M
+                  )
+                  if count == 0:
+                      body += f"\n\t\t\t\t{key} = {value};"
+
+              objects[config_id] = body
+              found = True
+
+          if not found:
+              raise SystemExit("Không tìm thấy cấu hình Release của Runner.")
+
+          for oid, body in objects.items():
+              original = re.search(
+                  rf'{oid}\s*=\s*\{{(.*?)\n\t\t\}};',
+                  text,
+                  re.S
               )
-          a, b, body = target_body
-          settings = {
-              "CODE_SIGN_STYLE": "Manual",
-              "DEVELOPMENT_TEAM": team,
-              "CODE_SIGN_IDENTITY": '"Apple Distribution"',
-              "PROVISIONING_PROFILE_SPECIFIER": profile,
-          }
-          for key, value in settings.items():
-              pattern = rf'(^[ \t]*{key}\s*=\s*)[^;]*;'
-              body, count = re.subn(
-                  pattern,
-                  lambda m: m.group(1) + value + ";",
-                  body,
-                  flags=re.M,
-              )
-              if count == 0:
-                  body = body.rstrip() + f"\n\t\t\t\t{key} = {value};\n"
-          text = text[:a] + "{" + body + "}" + text[b:]
+              if original:
+                  text = text[:original.start(1)] + body + text[original.end(1):]
+
           path.write_text(text)
           print("Đã cấu hình signing riêng cho Runner Release.")
-          for key, value in settings.items():
-              print(f"{key} = {value}")
           PY
-          echo "=== Kiểm tra cấu hình Runner ==="
-          grep -n -E \
-            'CODE_SIGN_STYLE|DEVELOPMENT_TEAM|CODE_SIGN_IDENTITY|PROVISIONING_PROFILE_SPECIFIER' \
-            "$PROJECT" || true
 
       - name: Set iOS app display name
         working-directory: mobile
