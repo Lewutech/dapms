@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
+<key>NSCameraUsageDescription</key>
+<string>DAPMS cần truy cập camera để chụp ảnh chứng từ, container và quét mã phục vụ vận tải.</string>
+<key>NSPhotoLibraryUsageDescription</key>
+<string>DAPMS cần truy cập thư viện ảnh để chọn và tải lên hình ảnh chứng từ, hàng hóa.</string>
+<key>NSLocationWhenInUseUsageDescription</key>
+<string>DAPMS cần truy cập vị trí khi sử dụng để xác nhận điểm giao nhận và theo dõi lộ trình vận tải.</string>
+<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+<string>DAPMS cần truy cập vị trí để cập nhật trạng thái lộ trình vận tải theo thời gian thực.</string>
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
