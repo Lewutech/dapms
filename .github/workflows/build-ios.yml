@@ -96,6 +96,7 @@ jobs:
               elif 'r"^\\s*\\d+' in line or 'r\'^\\s*\\d+' in line:
                   print(line)
           PY
+          echo "=== Verify patched pattern ==="
           grep -n -A 2 '_securityFindIdentityDeveloperIdentityExtractionPattern' "$FILE"
 
       - name: Generate native iOS project
