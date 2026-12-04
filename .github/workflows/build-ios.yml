@@ -466,24 +466,62 @@ jobs:
           echo "=== Apple Distribution certificates ==="
           security find-identity -v -p codesigning | grep -i "Apple Distribution" || true
 
-      - name: Build signed IPA
+      - name: Build signed IPA with Xcode
         working-directory: mobile
+        shell: bash
         env:
           BUILD_NUMBER: ${{ github.run_number }}${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          echo "Bắt đầu build DAPMS iOS..."
-          flutter build ipa --release \
-            --build-number "$BUILD_NUMBER" \
-            --dart-define=API_BASE_URL="$API_BASE_URL" \
-            --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
-          IPA="$(find build/ios/ipa -maxdepth 1 -name '*.ipa' -print -quit)"
+
+          WORKSPACE="ios/Runner.xcworkspace"
+          SCHEME="Runner"
+          ARCHIVE="$RUNNER_TEMP/DAPMS.xcarchive"
+          EXPORT_DIR="$RUNNER_TEMP/DAPMS-export"
+
+          echo "=== Xcode version ==="
+          xcodebuild -version
+
+          echo "=== Available signing identities ==="
+          security find-identity -v -p codesigning
+
+          echo "=== Archive iOS application ==="
+
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$ARCHIVE" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -allowProvisioningUpdates \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            MARKETING_VERSION="1.0.0" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$PROFILE_TEAM_ID" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
+            archive
+
+          echo "=== Export IPA ==="
+
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$ARCHIVE" \
+            -exportPath "$EXPORT_DIR" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+
+          IPA="$(find "$EXPORT_DIR" -maxdepth 1 -name '*.ipa' -print -quit)"
+
           if [[ -z "$IPA" ]]; then
-            echo "::error::Flutter không tạo được file IPA."
+            echo "::error::Xcode không tạo được IPA."
             exit 1
           fi
+
+          mkdir -p build/ios/ipa
           cp "$IPA" build/ios/ipa/DAPMS.ipa
-          echo "Đã tạo IPA:"
+
+          echo "=== IPA created ==="
           ls -lh build/ios/ipa/DAPMS.ipa
 
       - name: Upload IPA artifact
