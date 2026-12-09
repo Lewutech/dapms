@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../core/device.dart';
+import '../../core/doc_scan.dart';
 import '../../core/format.dart';
 import '../../core/pending_store.dart';
 import '../../core/session.dart';
@@ -77,7 +78,11 @@ class _MoneyScreenState extends State<MoneyScreen> {
               onChanged: (v) => setS(() => purpose = v ?? 'TRIP_COST'),
             ),
             const SizedBox(height: 8),
-            TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Số tiền (đ)')),
+            TextField(
+                controller: amount,
+                keyboardType: TextInputType.number,
+                inputFormatters: [MoneyInputFormatter()],
+                decoration: const InputDecoration(labelText: 'Số tiền', suffixText: 'đ', hintText: 'VD 1.500.000')),
             const SizedBox(height: 8),
             TextField(controller: reason, decoration: const InputDecoration(labelText: 'Lý do')),
           ]),
@@ -229,7 +234,68 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   int? _containerId;
   final List<String> _photos = [];
   bool _busy = false;
-  final _key = PendingStore.newKey();
+  String _key = PendingStore.newKey();
+  final List<String> _added = []; // các khoản đã gửi trong lần mở form này
+  Set<String> _auto = {}; // ô máy vừa điền sẵn từ hóa đơn
+  Set<String> _autoLow = {}; // ô máy chưa chắc chắn
+  List<String> _autoWarn = [];
+  bool _scanning = false;
+
+  /// Chụp hóa đơn -> tự điền số tiền, số hóa đơn, ngày, nơi chi, MST. Người dùng kiểm tra rồi mới gửi.
+  Future<void> _scan({bool camera = true}) async {
+    setState(() => _scanning = true);
+    try {
+      final r = await scanDocument(AppScope.read(context).api, camera: camera);
+      if (r == null || !mounted) return;
+      final f = r.fields;
+      final filled = <String>{};
+      void put(String key, TextEditingController c, String? Function(dynamic v) fmt) {
+        final v = f[key];
+        if (v == null) return;
+        final t = fmt(v);
+        if (t == null || t.isEmpty) return;
+        c.text = t;
+        filled.add(key);
+      }
+
+      setState(() {
+        _hasInvoice = true;
+        put('total', _total, (v) => groupThousands('${(v as num).round()}'));
+        put('vat_rate', _vat, (v) => '$v');
+        put('invoice_no', _inv, (v) => '$v');
+        put('supplier_tax_code', _tax, (v) => '$v');
+        put('supplier_name', _supplier, (v) => '$v');
+        if (_note.text.trim().isEmpty) put('description', _note, (v) => '$v');
+        final d = DateTime.tryParse('${f['invoice_date'] ?? ''}');
+        if (d != null) {
+          _invDate = d;
+          filled.add('invoice_date');
+        }
+        if (!_photos.contains(r.photoPath)) _photos.add(r.photoPath);
+        _auto = filled;
+        _autoLow = r.lowConfidence.intersection(filled);
+        _autoWarn = r.warnings;
+      });
+      showOk(
+          context,
+          filled.isEmpty
+              ? 'Chưa đọc được thông tin, nhập tay giúp nhé (ảnh đã được đính kèm)'
+              : 'Đã điền ${filled.length} ô từ hóa đơn – kiểm tra lại trước khi gửi');
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  InputDecoration _dec(String key, String label, {String? suffix, String? hint}) => InputDecoration(
+        labelText: label,
+        suffixText: suffix,
+        hintText: hint,
+        filled: _auto.contains(key),
+        fillColor: _autoLow.contains(key) ? const Color(0xFFFFF0E0) : const Color(0xFFFFFBE6),
+        helperText: _autoLow.contains(key) ? 'Máy đọc chưa chắc – kiểm tra lại' : null,
+      );
 
   @override
   void initState() {
@@ -248,7 +314,26 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     });
   }
 
-  Future<void> _submit() async {
+  /// Xóa phần riêng của khoản vừa gửi, giữ chuyến / cont / nguồn tiền để kê tiếp khoản khác.
+  void _resetForNext() {
+    setState(() {
+      _cat = null;
+      _total.clear();
+      _vat.text = '0';
+      _inv.clear();
+      _tax.clear();
+      _supplier.clear();
+      _note.clear();
+      _invDate = null;
+      _photos.clear();
+      _auto = {};
+      _autoLow = {};
+      _autoWarn = [];
+      _key = PendingStore.newKey();
+    });
+  }
+
+  Future<void> _submit({bool more = false}) async {
     final total = int.tryParse(_total.text.replaceAll(RegExp(r'[^0-9]'), ''));
     if (_cat == null || total == null || total <= 0) {
       showError(context, Exception('Chọn loại chi phí và nhập số tiền'));
@@ -291,7 +376,13 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               : _hasInvoice
                   ? 'Đã gửi chi phí chờ kế toán đối chiếu hóa đơn'
                   : 'Đã gửi chi phí ngoài hóa đơn chờ quản lý duyệt');
-      Navigator.pop(context);
+      if (more) {
+        final cat = _cats.where((c) => c['id'] == _cat).map((c) => _short('${c['name']}')).firstOrNull ?? 'Chi phí';
+        _added.add('$cat · ${formatVnd(total.toString())}${_hasInvoice ? '' : ' (ngoài HĐ)'}');
+        _resetForNext();
+      } else {
+        Navigator.pop(context);
+      }
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
@@ -340,6 +431,57 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(widget.tripCode == null ? 'Kê chi phí' : 'Chi phí ${widget.tripCode}')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (_added.isNotEmpty)
+          Card(
+            color: const Color(0xFFE6F4EA),
+            margin: const EdgeInsets.only(bottom: 12),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Đã gửi ${_added.length} khoản:', style: const TextStyle(fontWeight: FontWeight.w700)),
+                for (final a in _added) Text('✓ $a'),
+                const SizedBox(height: 4),
+                const Text('Nhập tiếp khoản khác bên dưới, hoặc bấm "Gửi & xong".'),
+              ]),
+            ),
+          ),
+        // chụp hóa đơn để tự điền: nhanh hơn gõ tay, ít sai số tiền
+        Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _scanning ? null : () => _scan(),
+                    icon: _scanning
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.document_scanner_outlined),
+                    label: Text(_scanning ? 'Đang đọc hóa đơn…' : 'Chụp hóa đơn – tự điền'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.outlined(
+                  tooltip: 'Chọn ảnh hóa đơn có sẵn',
+                  onPressed: _scanning ? null : () => _scan(camera: false),
+                  icon: const Icon(Icons.photo_library_outlined),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              Text(
+                  _auto.isEmpty
+                      ? 'Chụp thẳng, đủ sáng, thấy rõ dòng tổng tiền. Ảnh tự đính kèm làm chứng từ.'
+                      : 'Ô nền vàng do máy điền: kiểm tra lại trước khi gửi.',
+                  style: theme.textTheme.bodySmall),
+              for (final w in _autoWarn)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('⚠ $w', style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFA86500))),
+                ),
+            ]),
+          ),
+        ),
         SegmentedButton<bool>(
           segments: const [
             ButtonSegment(value: true, icon: Icon(Icons.receipt), label: Text('Có hóa đơn')),
@@ -382,9 +524,13 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           ),
         ],
         const SizedBox(height: 10),
-        TextField(controller: _total, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Tổng tiền đã trả (gồm VAT)')),
+        TextField(
+            controller: _total,
+            keyboardType: TextInputType.number,
+            inputFormatters: [MoneyInputFormatter()],
+            decoration: _dec('total', 'Tổng tiền đã trả (gồm VAT)', suffix: 'đ', hint: 'VD 350.000')),
         const SizedBox(height: 10),
-        TextField(controller: _vat, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Thuế VAT % (0, 8, 10)')),
+        TextField(controller: _vat, keyboardType: TextInputType.number, decoration: _dec('vat_rate', 'Thuế VAT (%): 0, 8 hoặc 10')),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
           value: _source,
@@ -397,7 +543,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
         ),
         const SizedBox(height: 10),
         if (_hasInvoice) ...[
-          TextField(controller: _inv, decoration: const InputDecoration(labelText: 'Số hóa đơn *')),
+          TextField(controller: _inv, decoration: _dec('invoice_no', 'Số hóa đơn *')),
           const SizedBox(height: 10),
           InkWell(
             onTap: () async {
@@ -410,19 +556,19 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               if (d != null) setState(() => _invDate = d);
             },
             child: InputDecorator(
-              decoration: const InputDecoration(labelText: 'Ngày hóa đơn', suffixIcon: Icon(Icons.calendar_today, size: 18)),
+              decoration: _dec('invoice_date', 'Ngày hóa đơn').copyWith(suffixIcon: const Icon(Icons.calendar_today, size: 18)),
               child: Text(_invDate == null ? 'Hôm nay' : formatDate(_ymd(_invDate!))),
             ),
           ),
           const SizedBox(height: 10),
-          TextField(controller: _tax, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'MST người bán')),
+          TextField(controller: _tax, keyboardType: TextInputType.number, decoration: _dec('supplier_tax_code', 'MST người bán')),
           const SizedBox(height: 10),
         ] else if (needInv) ...[
           Text('Loại phí này thường có hóa đơn; không có thì ghi rõ lý do để quản lý xem xét.',
               style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFA86500))),
           const SizedBox(height: 10),
         ],
-        TextField(controller: _supplier, decoration: const InputDecoration(labelText: 'Nơi chi (cảng, depot, trạm…)')),
+        TextField(controller: _supplier, decoration: _dec('supplier_name', 'Nơi chi (cảng, depot, trạm…)')),
         const SizedBox(height: 10),
         TextField(
           controller: _note,
@@ -469,7 +615,23 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           ),
         ]),
         const SizedBox(height: 16),
-        FilledButton(onPressed: _busy ? null : _submit, child: const Text('Gửi chi phí')),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: _busy ? null : () => _submit(more: true),
+              icon: const Icon(Icons.add),
+              label: const Text('Gửi & thêm khoản khác', textAlign: TextAlign.center),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: FilledButton(
+                onPressed: _busy ? null : () => _submit(),
+                child: Text(_added.isEmpty ? 'Gửi chi phí' : 'Gửi & xong')),
+          ),
+        ]),
+        if (_added.isNotEmpty)
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Xong, không kê thêm')),
       ]),
     );
   }

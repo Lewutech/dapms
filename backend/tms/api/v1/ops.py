@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from ...common.errors import Unprocessable
 from ...common.http import paginate, parse_body
-from ...common.rbac import P, api_auth, current_user, has_perm, require_perm
+from ...common.rbac import P, api_auth, current_driver, current_user, has_perm, require_perm
 from ...common.serializers_v2 import attachment_out, event_out, order_out, shift_out, trip_out
 from ...extensions import db
 from ...models import Order
@@ -288,6 +288,8 @@ def get_trip(trip_id):
     user = current_user()
     t = dispatch_service.get_trip(user, trip_id)
     out = trip_out(t, full=user.role != "DRIVER")
+    if user.role == "DRIVER":  # chuyến đã chuyển cho tài xế khác: tài xế cũ chỉ xem, không thao tác
+        out["handed_over"] = t.driver_id != current_driver(user).id
     out["events"] = [event_out(e, attachment_service.list_for("TRIP_EVENT", e.id))
                      for e in dispatch_service.events(t)]
     return jsonify(out)
@@ -357,7 +359,7 @@ def dispatch_options():
     """Danh sách lựa chọn cho form lệnh điều độ trên app: khách, hãng tàu, địa điểm, xe, romooc, loại cont."""
     from sqlalchemy import select
 
-    from ...models import Customer, Location, ShippingLine, Trailer, Vehicle
+    from ...models import Customer, Location, ShippingLine
 
     def rows(stmt, fn):
         return [fn(x) for x in db.session.scalars(stmt)]
@@ -369,10 +371,8 @@ def dispatch_options():
                                lambda x: {"id": x.id, "label": f"{x.code} · {x.name}"}),
         "locations": rows(select(Location).where(Location.active.is_(True)).order_by(Location.kind, Location.name),
                           lambda x: {"id": x.id, "label": x.name, "kind": x.kind, "address": x.address}),
-        "vehicles": rows(select(Vehicle).where(Vehicle.status == "ACTIVE").order_by(Vehicle.license_plate),
-                         lambda v: {"id": v.id, "label": v.license_plate}),
-        "trailers": rows(select(Trailer).where(Trailer.status == "ACTIVE").order_by(Trailer.plate),
-                         lambda t: {"id": t.id, "label": t.plate}),
+        # xe / romooc: rảnh trước, ghi chú đang trong lệnh nào chưa xong / ca của ai / bảo trì
+        **dispatch_service.equipment_board(),
         "sizes": ["20DC", "40DC", "40HC", "45HC", "20RF", "40RF", "20OT", "40OT", "20FR", "40FR"],
         "can_force": has_perm(current_user(), P.TRIP_APPROVE),
     })
@@ -381,13 +381,14 @@ def dispatch_options():
 @bp.get("/availability")
 @api_auth(P.DISPATCH)
 def availability():
-    """Tài xế đang trong ca + xe/romooc khả dụng cho bảng điều độ."""
+    """Tài xế khả dụng cho bảng điều độ: theo chuyến (rảnh trước) hoặc theo ca (đang trong ca trước)."""
     from sqlalchemy import select
 
     from ...common.rbac import data_scope
-    from ...models import Driver, DriverShift, ShiftStatus, Trip, TripStatus
+    from ...models import Driver, DriverShift, ShiftStatus, Trailer, Trip, TripStatus, Vehicle
 
     user = current_user()
+    trip_mode = dispatch_service.trip_mode()
     out = []
     for d in db.session.scalars(data_scope(user).apply(select(Driver).where(Driver.status == "ACTIVE")
                                                        .order_by(Driver.driver_code), Driver.id)):
@@ -395,13 +396,21 @@ def availability():
                                                          DriverShift.status == ShiftStatus.OPEN))
         active = db.session.scalars(select(Trip.code).where(Trip.driver_id == d.id,
                                                             Trip.status.in_(TripStatus.ACTIVE))).all()
+        vid, tid = dispatch_service.default_equipment(d.id)
+        veh = db.session.get(Vehicle, vid) if vid else None
+        trl = db.session.get(Trailer, tid) if tid else None
+        problems = dispatch_service.availability_problems(d, veh, trl) + dispatch_service.leave_problems(d)
+        if dispatch_service.need_shift() and not sh:
+            problems.append("Chưa vào ca")
         out.append({"driver_id": d.id, "code": d.driver_code, "name": d.full_name, "on_shift": bool(sh),
-                    "vehicle_id": sh.vehicle_id if sh else None,
-                    "plate": sh.vehicle.license_plate if sh and sh.vehicle else None,
-                    "trailer_id": sh.trailer_id if sh else None, "active_trips": active,
-                    "problems": dispatch_service.availability_problems(d, sh.vehicle if sh else None,
-                                                                        sh.trailer if sh else None)})
-    return jsonify({"items": out})
+                    "free": not active, "vehicle_id": vid, "plate": veh.license_plate if veh else None,
+                    "trailer_id": tid, "trailer": trl.plate if trl else None, "active_trips": active,
+                    "problems": problems})
+    if trip_mode:
+        out.sort(key=lambda x: (bool(x["problems"]), len(x["active_trips"]), x["code"]))
+    else:
+        out.sort(key=lambda x: (not x["on_shift"], len(x["active_trips"]), x["code"]))
+    return jsonify({"items": out, "mode": "TRIP" if trip_mode else "SHIFT"})
 
 
 # ------------------------------------------------------------------ ca, theo dõi
@@ -474,6 +483,18 @@ def upload():
     if f is None:
         raise Unprocessable("Thiếu file (multipart field 'file')")
     return jsonify(attachment_out(attachment_service.save(current_user(), f.read(), f.filename))), 201
+
+
+@bp.post("/doc-read")
+@api_auth()
+def doc_read():
+    """Đọc hóa đơn / booking từ ảnh, PDF, XML hóa đơn điện tử, mã QR hoặc chữ app đã nhận dạng -> điền sẵn form."""
+    from ...services import doc_reader
+
+    f = request.files.get("file")
+    return jsonify(doc_reader.read(request.form.get("kind") or "invoice", f.read() if f else None,
+                                   f.filename if f else None, f.mimetype if f else None,
+                                   qr=request.form.get("qr"), text=request.form.get("text")))
 
 
 @bp.get("/attachments/<int:att_id>")

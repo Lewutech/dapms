@@ -5,43 +5,49 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ BRAND.name }}{% endblock %} · {{ BRAND.name }}</title>
   <link rel="stylesheet" href="{{ url_for('admin.static', filename='admin.css') }}">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <script src="{{ url_for('admin.static', filename='docread.js') }}" defer></script>
+  <script>window.TMS_DOCREAD_URL = "{{ url_for('admin.doc_read') }}";</script>
   {% if BRAND.logo_ver %}<link rel="icon" href="{{ url_for('admin.brand_logo', v=BRAND.logo_ver) }}">{% endif %}
   {% include "admin/_brand.html" %}
   {% block head %}{% endblock %}
 </head>
 {% from "admin/_icons.html" import icon %}
 {% from "admin/_brand.html" import logo with context %}
-<body class="{{ 'app' if session.get('app') }} side-{{ BRAND.sidebar }}">
+<body class="{{ 'app' if session.get('app') }} side-{{ BRAND.sidebar }}{{ ' is-home' if home }}">
 <div class="shell" id="shell">
-  <aside class="side" id="side" aria-label="Menu chức năng">
+  {% if not home %}<aside class="side" id="side" aria-label="Menu chức năng">
     <a class="brand" href="{{ url_for('admin.dashboard') }}" title="{{ BRAND.name }}">{{ logo() }}<span class="bname">{{ BRAND.name }}</span></a>
     {% if TENANT_CODE %}<div class="tenant" title="Mã số thuế {{ TENANT_CODE }}">{{ TENANT_NAME }}<small>MST {{ TENANT_CODE }}</small></div>{% endif %}
     <label class="navsearch">{{ icon('search', 15) }}<input id="navq" type="search" placeholder="Tìm chức năng…" autocomplete="off"></label>
     <nav id="nav">
       {% for sec in menu_sections %}
-      <details class="navgrp" data-sec="{{ sec.title }}" {{ 'open' if loop.first or current_menu[0] == sec.title }}>
+      <details class="navgrp" data-sec="{{ sec.title }}" {{ 'open' if current_menu[0] == sec.title or (not current_menu[0] and loop.first) }}>
         <summary>{{ icon(sec.icon, 16) }}<span>{{ sec.title }}</span>{{ icon('chev', 14) }}</summary>
         {% for label, ep in sec['items'] %}
-        <a href="{{ url_for(ep) }}" class="{{ 'active' if current_menu[1] == label }}">{{ label }}{% if ep == 'admin.notifications' and unread %}<b class="cnt">{{ unread }}</b>{% endif %}</a>
+        <a href="{{ url_for(ep) }}" data-mem title="{{ label }}" class="{{ 'active' if current_menu[1] == label }}">{{ icon(item_icon(ep), 16) }}<span>{{ label }}</span>{% if ep == 'admin.notifications' and unread %}<b class="cnt">{{ unread }}</b>{% endif %}</a>
         {% endfor %}
       </details>
       {% endfor %}
       <p class="navnone" id="navnone" hidden>Không có chức năng phù hợp</p>
     </nav>
     <button class="sidecollapse" type="button" id="sidecollapse" title="Thu gọn menu">{{ icon('collapse', 16) }}<span>Thu gọn</span></button>
-  </aside>
+  </aside>{% endif %}
   <div class="mainwrap">
     {% if g.user %}
     <header class="topbar">
-      <button class="iconbtn hamb" type="button" id="hamb" aria-label="Mở menu">{{ icon('menu') }}</button>
-      <div class="crumb">{% if current_menu[0] %}<span>{{ current_menu[0] }}</span>{{ icon('chev', 12) }}<strong>{{ current_menu[1] }}</strong>{% endif %}</div>
+      {% if home %}<a class="brand tb-brand" href="{{ url_for('admin.dashboard') }}">{{ logo() }}<span class="bname">{{ TENANT_NAME or BRAND.name }}</span></a>
+      {% else %}<button class="iconbtn hamb" type="button" id="hamb" aria-label="Mở menu">{{ icon('menu') }}</button>
+      <a class="iconbtn tb-home" href="{{ url_for('admin.dashboard') }}" title="Trang chủ – tất cả phân hệ">{{ icon('apps', 18) }}</a>
+      {% if current_menu[2] and not current_menu[3] %}<a class="btn ghost sm tb-back" id="tbBack" href="{{ url_for(current_menu[2]) }}" data-mem title="Quay lại {{ current_menu[1] }}">{{ icon('back', 16) }}<span>Quay lại</span></a>{% endif %}
+      <div class="crumb">{% if current_menu[0] %}<span>{{ current_menu[0] }}</span>{{ icon('chev', 12) }}{% if current_menu[3] %}<strong>{{ current_menu[1] }}</strong>{% else %}<a href="{{ url_for(current_menu[2]) }}" data-mem>{{ current_menu[1] }}</a>{{ icon('chev', 12) }}<strong>Chi tiết</strong>{% endif %}{% endif %}</div>{% endif %}
       <div class="tb-right">
         <a class="iconbtn bell" href="{{ url_for('admin.notifications') }}" title="Thông báo">{{ icon('bell') }}{% if unread %}<b>{{ unread if unread < 100 else '99+' }}</b>{% endif %}</a>
         <details class="usermenu">
           <summary><span class="avatar">{{ (g.user.full_name or g.user.username)[:1] }}</span><span class="uname">{{ g.user.full_name }}<small>{{ Role.LABELS[g.user.role] }}</small></span></summary>
           <div class="dropdown">
             <div class="ddhead"><strong>{{ g.user.full_name }}</strong><small>{{ g.user.username }} · {{ Role.LABELS[g.user.role] }}</small></div>
-            <a href="{{ url_for('admin.my_payslips') }}">{{ icon('doc', 16) }} Phiếu lương của tôi</a>
+            {% if module_on('hr') %}<a href="{{ url_for('admin.my_payslips') }}">{{ icon('doc', 16) }} Phiếu lương của tôi</a>{% endif %}
             <a href="{{ url_for('admin.password') }}">{{ icon('key', 16) }} Đổi mật khẩu</a>
             {% if has_perm(P.SETTINGS) %}<a href="{{ url_for('admin.branding') }}">{{ icon('settings', 16) }} Giao diện & thông báo</a>{% endif %}
             <form method="post" action="{{ url_for('admin.logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button>{{ icon('logout', 16) }} Đăng xuất</button></form>
@@ -67,9 +73,29 @@
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   };
   var shell = document.getElementById('shell');
+  // Danh sách nhớ bộ lọc / trang đang xem: quay lại (menu, nút Quay lại, đường dẫn) mở đúng danh sách như lúc rời đi
+  var ss = { get: function (k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+             set: function (k, v) { try { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); } catch (e) {} } };
+  {% if current_menu[3] %}ss.set('tms.list:' + location.pathname, location.search);{% endif %}
+  document.querySelectorAll('a[data-mem]').forEach(function (a) {
+    var u = new URL(a.href, location.href);
+    var q = !u.search && ss.get('tms.list:' + u.pathname);
+    if (q) a.href = u.pathname + q;
+  });
+  // Nút Quay lại: về đúng trang trước nếu vừa đi từ danh sách của nó (giữ cả vị trí cuộn)
+  var back = document.getElementById('tbBack');
+  if (back) back.addEventListener('click', function (e) {
+    try {
+      var r = document.referrer && new URL(document.referrer);
+      if (r && r.origin === location.origin && r.pathname === new URL(back.href, location.href).pathname && history.length > 1) {
+        e.preventDefault(); history.back();
+      }
+    } catch (err) { /* đi theo đường dẫn */ }
+  });
   // Thu gọn thanh menu (máy tính) – nhớ lựa chọn
   if (store.get('tms.side') === 'mini') shell.classList.add('mini');
-  document.getElementById('sidecollapse').addEventListener('click', function () {
+  var sc = document.getElementById('sidecollapse');
+  if (sc) sc.addEventListener('click', function () {
     shell.classList.toggle('mini');
     store.set('tms.side', shell.classList.contains('mini') ? 'mini' : '');
   });
@@ -88,7 +114,7 @@
   });
   // Tìm chức năng (gõ không dấu cũng được)
   function plain(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase(); }
-  var q = document.getElementById('navq');
+  var q = document.getElementById('navq') || document.createElement('input');  // trang chủ không có menu dọc
   q.addEventListener('input', function () {
     var v = plain(q.value.trim()), any = false;
     groups.forEach(function (d) {
@@ -144,11 +170,98 @@
       });
     });
   }
+  // Cột số tiền / số lượng: tự canh phải thẳng hàng (cả tiêu đề cột) với chữ số cùng độ rộng
+  var NUM = /^[-+−]?\d{1,3}([.\s]\d{3})*(,\d+)?\s*(đ|₫|VND|%|km|kg|')?$|^[-+−]?\d+(,\d+)?\s*(đ|₫|VND|%|km|kg|')?$/;
+  document.querySelectorAll('main table:not(.kv):not(.nonum)').forEach(function (t) {
+    var rows = Array.prototype.filter.call(t.querySelectorAll('tr'), function (tr) {
+      return tr.querySelector('td') && !tr.querySelector('[colspan]');
+    });
+    if (!rows.length) return;
+    var stat = {};
+    rows.forEach(function (tr) {
+      Array.prototype.forEach.call(tr.children, function (td, i) {
+        if (td.querySelector('input,select,textarea,button')) { (stat[i] = stat[i] || [0, 0, 1])[2] = 0; return; }
+        var line = (td.innerText || '').trim().split('\n')[0].trim();
+        if (!line || line === '—' || line === '-') return;
+        var st = stat[i] = stat[i] || [0, 0, 1];
+        st[1]++; if (NUM.test(line)) st[0]++;
+      });
+    });
+    var head = t.querySelector('thead tr') || (t.querySelector('tr th') && t.querySelector('tr'));
+    Object.keys(stat).forEach(function (i) {
+      var st = stat[i];
+      if (!st[2] || !st[1] || st[0] / st[1] < 0.7) return;
+      rows.forEach(function (tr) { if (tr.children[i]) tr.children[i].classList.add('num'); });
+      if (head && head.children[i] && !head.querySelector('[colspan]')) head.children[i].classList.add('num');
+    });
+  });
+  // Bấm vào bất kỳ đâu trên dòng để mở chi tiết (theo liên kết chính của dòng); Ctrl / ⌘ + bấm: mở tab mới
+  document.querySelectorAll('main table:not(.kv):not(.nolink) tr').forEach(function (tr) {
+    if (!tr.querySelector('td')) return;
+    var link = Array.prototype.find.call(tr.querySelectorAll('a[href]'), function (a) {
+      var h = a.getAttribute('href') || '';
+      return h && h.charAt(0) !== '#' && !/^(mailto|tel|javascript):/.test(h) && !a.hasAttribute('download')
+        && a.target !== '_blank' && !/export=|\.xlsx|\.pdf/.test(h);
+    });
+    if (!link) return;
+    tr.classList.add('rowlink');
+    tr.addEventListener('click', function (e) {
+      if (e.defaultPrevented || e.target.closest('a,button,input,select,textarea,label,form,summary,details,.leg')) return;
+      if (String(window.getSelection && window.getSelection()).trim()) return;  // đang bôi đen chữ để sao chép
+      if (e.ctrlKey || e.metaKey) window.open(link.href, '_blank'); else location.href = link.href;
+    });
+  });
+  // Bảng rộng hơn khung (nhiều cột): cuộn ngang trong khung thay vì tràn ra ngoài trang
+  if (window.innerWidth > 700) document.querySelectorAll('main table').forEach(function (t) {
+    var p = t.parentElement;
+    if (p && !p.classList.contains('tscroll') && t.scrollWidth > p.clientWidth + 2) {
+      var w = document.createElement('div'); w.className = 'tscroll'; p.insertBefore(w, t); w.appendChild(t);
+    }
+  });
   cardify();
   // Đóng menu người dùng khi bấm ra ngoài
   document.addEventListener('click', function (e) {
     document.querySelectorAll('details.usermenu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
   });
+})();
+</script>
+<script>
+/* Ô nhập tiền (data-money): tự thêm dấu chấm phân cách hàng nghìn khi gõ (1.500.000), gửi đi số thuần */
+(function () {
+  function fmt(raw) {
+    raw = String(raw == null ? '' : raw).trim();
+    if (/^-?\d+\.\d{1,2}$/.test(raw)) raw = raw.split('.')[0];   // số từ máy chủ dạng 1500000.00
+    var neg = raw.charAt(0) === '-';
+    var d = raw.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+    if (!d) return neg ? '-' : '';
+    return (neg ? '-' : '') + d.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+  function apply(el) {
+    var pos = el.selectionStart == null ? el.value.length : el.selectionStart;
+    var digitsBefore = el.value.slice(0, pos).replace(/[^\d]/g, '').length;
+    var v = fmt(el.value);
+    if (v === el.value) return;
+    el.value = v;
+    var i = 0, seen = 0;
+    while (i < v.length && seen < digitsBefore) { if (/\d/.test(v.charAt(i))) seen++; i++; }
+    try { el.setSelectionRange(i, i); } catch (e) { /* ô không hỗ trợ con trỏ */ }
+  }
+  function prepare(root) {
+    (root || document).querySelectorAll('input[data-money]').forEach(function (el) {
+      el.setAttribute('inputmode', 'numeric');
+      el.setAttribute('autocomplete', 'off');
+      if (!el.placeholder) el.placeholder = 'VD 1.500.000';
+      if (el.value) el.value = fmt(el.value);
+    });
+  }
+  document.addEventListener('input', function (e) {
+    if (e.target && e.target.matches && e.target.matches('input[data-money]')) apply(e.target);
+  });
+  document.addEventListener('submit', function (e) {
+    e.target.querySelectorAll('input[data-money]').forEach(function (el) { el.value = el.value.replace(/[.\s]/g, ''); });
+  }, true);
+  window.tmsMoney = { format: fmt, prepare: prepare };
+  if (document.readyState !== 'loading') prepare(); else document.addEventListener('DOMContentLoaded', function () { prepare(); });
 })();
 </script>
 </body>

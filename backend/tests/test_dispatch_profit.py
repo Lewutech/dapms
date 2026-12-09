@@ -41,7 +41,8 @@ def test_quick_dispatch_export_and_import(api):
     # ghép 2 cont một chuyến
     r = _quick(api, kind="IMPORT", driver_id=None, per_container=False, containers=[{"size_type": "20DC", "qty": 2}])
     assert len(r.get_json()["trips"]) == 1 and len(r.get_json()["trips"][0]["containers"]) == 2
-    # tài xế ngoài ca: đơn vẫn tạo, báo chưa giao được
+    # chế độ theo ca, tài xế ngoài ca: đơn vẫn tạo, báo chưa giao được
+    api.patch("ketoan", "/api/v1/settings", json={"dispatch.mode": "SHIFT"})
     r = _quick(api, driver_id=2)
     assert r.status_code == 201 and r.get_json()["problems"] and r.get_json()["assigned"] == []
     # kế toán không tạo lệnh điều độ
@@ -93,7 +94,8 @@ def test_km_band_and_profit(api, client):
     _web_login(client, "ketoan")
     html = client.get("/admin/profit").get_data(as_text=True)
     assert t["code"] in html and "3.000.000" in html
-    assert "Lãi / lỗ hôm nay" in client.get("/admin/").get_data(as_text=True)
+    assert "Lãi / lỗ hôm nay" in client.get("/admin/att-overview").get_data(as_text=True)
+    assert "Báo cáo" in client.get("/admin/").get_data(as_text=True)
     assert client.get("/admin/profit?export=xlsx").status_code == 200
 
 
@@ -114,8 +116,11 @@ def test_admin_sees_operations(api):
     keys = {i["key"] for i in api.get("admin", "/api/v1/me/menu").get_json()["items"]}
     assert {"dispatch_new", "orders", "trips", "expenses", "settlement_requests", "profit"} <= keys
     assert api.get("admin", "/api/v1/reports/profit").status_code == 200
-    # admin không duyệt tiền
-    assert "expense.review" not in api.get("admin", "/api/v1/auth/me").get_json()["permissions"]
+    # Quản trị là quyền cao nhất: có mọi quyền trừ quyền định danh tài xế
+    from tms.common.rbac import ALL_PERMS, IDENTITY_PERMS
+
+    perms = set(api.get("admin", "/api/v1/auth/me").get_json()["permissions"])
+    assert perms == ALL_PERMS - IDENTITY_PERMS
 
 
 def test_dispatch_options_for_native_form(api):

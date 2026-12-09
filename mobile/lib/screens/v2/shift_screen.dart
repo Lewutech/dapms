@@ -9,7 +9,7 @@ import '../../core/session.dart';
 import '../../widgets/common.dart';
 import 'trip_detail_screen.dart';
 
-/// Trang chủ v0.2: ca làm việc (check-in / check-out có GPS), lệnh đang chạy, số liệu tháng, hàng đợi offline.
+/// Trang chủ v0.2: ca làm việc (vào ca / kết thúc ca có GPS), lệnh đang chạy, số liệu tháng, hàng đợi offline.
 class ShiftScreen extends StatefulWidget {
   const ShiftScreen({super.key});
 
@@ -69,10 +69,13 @@ class _ShiftScreenState extends State<ShiftScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Gửi vị trí định kỳ khi đang trong ca và app đang mở (đã được tài xế đồng ý lúc check-in).
+  /// Gửi vị trí định kỳ khi app đang mở: trong ca, hoặc (giao theo chuyến) khi đang có lệnh đã nhận / đang chạy.
   void _schedulePing() {
     _ping?.cancel();
-    if (_shift == null || _pingMinutes <= 0) return;
+    final running = ((_sum?['active_trips'] as List?) ?? const [])
+        .any((t) => t['status'] == 'ACCEPTED' || t['status'] == 'IN_PROGRESS');
+    final tripMode = AppScope.read(context).tripMode;
+    if ((_shift == null && !(tripMode && running)) || _pingMinutes <= 0) return;
     _ping = Timer.periodic(Duration(minutes: _pingMinutes), (_) async {
       final fix = await Device.tryLocation();
       if (fix == null || !mounted) return;
@@ -121,6 +124,7 @@ class _ShiftScreenState extends State<ShiftScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _checkOut() async {
+    final odoStart = (_shift?['odo_start'] as num?)?.toInt();
     final odo = TextEditingController();
     final note = TextEditingController();
     final ok = await showDialog<bool>(
@@ -128,13 +132,31 @@ class _ShiftScreenState extends State<ShiftScreen> with WidgetsBindingObserver {
       builder: (c) => AlertDialog(
         title: const Text('Kết thúc ca'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: odo, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Số km đồng hồ (nếu có)')),
+          TextField(
+              controller: odo,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                  labelText: 'Số Km đồng hồ cuối ca *',
+                  helperText: odoStart != null ? 'Từ $odoStart trở lên (Km đầu ca)' : null)),
           const SizedBox(height: 8),
           TextField(controller: note, decoration: const InputDecoration(labelText: 'Ghi chú')),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Check-out')),
+          FilledButton(
+              onPressed: () {
+                final v = int.tryParse(odo.text.replaceAll(RegExp(r'[^0-9]'), ''));
+                if (v == null) {
+                  showError(c, 'Nhập số Km đồng hồ cuối ca trước khi kết thúc ca');
+                  return;
+                }
+                if (odoStart != null && v < odoStart) {
+                  showError(c, 'Km cuối ca phải từ $odoStart trở lên (Km đầu ca)');
+                  return;
+                }
+                Navigator.pop(c, true);
+              },
+              child: const Text('Kết thúc ca')),
         ],
       ),
     );
@@ -146,7 +168,7 @@ class _ShiftScreenState extends State<ShiftScreen> with WidgetsBindingObserver {
       await s.api.post('/api/v1/me/shift/check-out',
           body: {
             if (fix != null) ...fix.toJson(),
-            if (int.tryParse(odo.text) != null) 'odo': int.parse(odo.text),
+            'odo': int.parse(odo.text.replaceAll(RegExp(r'[^0-9]'), '')),
             if (note.text.trim().isNotEmpty) 'note': note.text.trim(),
           },
           idempotencyKey: PendingStore.newKey());
@@ -167,6 +189,53 @@ class _ShiftScreenState extends State<ShiftScreen> with WidgetsBindingObserver {
     final t = Theme.of(context);
     final shift = _shift;
     final trips = ((_sum?['active_trips'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final tripMode = AppScope.of(context).tripMode;
+    final Widget shiftCard = Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Icon(shift == null ? Icons.bedtime_outlined : Icons.local_shipping, color: t.colorScheme.primary),
+                const SizedBox(width: 8),
+                Flexible(child: Text(shift == null ? 'Chưa vào ca' : 'Đang trong ca', style: t.textTheme.titleLarge)),
+              ]),
+              if (tripMode && shift == null)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text('Công ty giao việc theo chuyến: không bắt buộc vào ca. Nhận lệnh và báo mốc ngay trên từng chuyến.'),
+                ),
+              const SizedBox(height: 8),
+              if (shift != null) ...[
+                KeyValue('Vào ca lúc', formatDateTime(shift['checkin_at'] as String?)),
+                KeyValue('Xe / romooc', '${shift['plate'] ?? '—'}  ${shift['trailer'] ?? ''}'),
+                KeyValue('Điểm vào ca', (shift['checkin_location'] as String?) ?? 'Ngoài điểm quy định'),
+                if (shift['review_reason'] != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('Cần trưởng ca xem: ${shift['review_reason']}', style: const TextStyle(color: Color(0xFFA86500))),
+                  ),
+              ],
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: shift == null
+                    ? (tripMode
+                        ? OutlinedButton.icon(
+                            onPressed: _busy ? null : _checkIn,
+                            icon: const Icon(Icons.login),
+                            label: const Text('Vào ca (không bắt buộc)'))
+                        : FilledButton.icon(
+                            onPressed: _busy ? null : _checkIn,
+                            icon: const Icon(Icons.login),
+                            label: const Text('Vào ca')))
+                    : OutlinedButton.icon(
+                        onPressed: _busy ? null : _checkOut,
+                        icon: const Icon(Icons.logout),
+                        label: const Text('Kết thúc ca')),
+              ),
+            ]),
+          ),
+        );
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.all(16), children: [
@@ -180,47 +249,13 @@ class _ShiftScreenState extends State<ShiftScreen> with WidgetsBindingObserver {
               trailing: TextButton(onPressed: _load, child: const Text('Gửi ngay')),
             ),
           ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Icon(shift == null ? Icons.bedtime_outlined : Icons.local_shipping, color: t.colorScheme.primary),
-                const SizedBox(width: 8),
-                Flexible(child: Text(shift == null ? 'Chưa vào ca' : 'Đang trong ca', style: t.textTheme.titleLarge)),
-              ]),
-              const SizedBox(height: 8),
-              if (shift != null) ...[
-                KeyValue('Vào ca lúc', formatDateTime(shift['checkin_at'] as String?)),
-                KeyValue('Xe / romooc', '${shift['plate'] ?? '—'}  ${shift['trailer'] ?? ''}'),
-                KeyValue('Điểm check-in', (shift['checkin_location'] as String?) ?? 'Ngoài điểm quy định'),
-                if (shift['review_reason'] != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text('Cần trưởng ca xem: ${shift['review_reason']}', style: const TextStyle(color: Color(0xFFA86500))),
-                  ),
-              ],
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: shift == null
-                    ? FilledButton.icon(
-                        onPressed: _busy ? null : _checkIn,
-                        icon: const Icon(Icons.login),
-                        label: const Text('Check-in vào ca'))
-                    : OutlinedButton.icon(
-                        onPressed: _busy ? null : _checkOut,
-                        icon: const Icon(Icons.logout),
-                        label: const Text('Check-out kết thúc ca')),
-              ),
-            ]),
-          ),
-        ),
+        if (!tripMode) shiftCard,
         const SizedBox(height: 8),
-        Text('Lệnh đang chạy', style: t.textTheme.titleMedium),
+        Text(tripMode ? 'Lệnh của tôi' : 'Lệnh đang chạy', style: t.textTheme.titleMedium),
         if (trips.isEmpty)
           const Padding(padding: EdgeInsets.all(16), child: Text('Chưa có lệnh. Điều độ giao lệnh sẽ báo về đây.')),
         for (final tr in trips) TripTile(trip: tr, onChanged: _load),
+        if (tripMode) ...[const SizedBox(height: 8), shiftCard],
         const SizedBox(height: 8),
         Card(
           child: Padding(
@@ -344,7 +379,7 @@ class _CheckInSheetState extends State<_CheckInSheet> {
       padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 16),
       child: SingleChildScrollView(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          Text('Check-in vào ca', style: Theme.of(context).textTheme.titleLarge),
+          Text('Vào ca', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 12),
           DropdownButtonFormField<int>(
             value: _vehicle,
@@ -401,7 +436,7 @@ class _CheckInSheetState extends State<_CheckInSheet> {
                       'consent': _consent,
                       'photo': _photo,
                     }),
-            child: const Text('Check-in'),
+            child: const Text('Vào ca'),
           ),
         ]),
       ),

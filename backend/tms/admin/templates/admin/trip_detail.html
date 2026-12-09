@@ -40,23 +40,23 @@
   {% if t.status in ('PLANNED', 'ASSIGNED') %}
     {% call act('Giao tài xế', 'assign', '') %}
       <label>Tài xế<select name="driver_id" required>{% for d in drivers %}<option value="{{ d.id }}">{{ d.driver_code }} · {{ d.full_name }}{{ ' ⚠ ' ~ problems[d.id]|join(', ') if problems[d.id] }}</option>{% endfor %}</select></label>
-      <label>Xe (để trống = xe trong ca)<select name="vehicle_id"><option value="">—</option>{% for v in vehicles %}<option value="{{ v.id }}">{{ v.license_plate }}</option>{% endfor %}</select></label>
-      <label>Romooc<select name="trailer_id"><option value="">—</option>{% for r in trailers %}<option value="{{ r.id }}">{{ r.plate }}</option>{% endfor %}</select></label>
+      <label>Xe (để trống = xe trong ca / xe phân bổ / xe chuyến trước)<select name="vehicle_id"><option value="">—</option>{% for v in equip.vehicles %}<option value="{{ v.id }}">{{ '⚠ ' if v.busy else '' }}{{ v.label }}</option>{% endfor %}</select></label>
+      <label>Romooc<select name="trailer_id"><option value="">—</option>{% for r in equip.trailers %}<option value="{{ r.id }}">{{ '⚠ ' if r.busy else '' }}{{ r.label }}</option>{% endfor %}</select></label>
       {% if has_perm(P.TRIP_APPROVE) %}<label style="flex-direction:row"><input type="checkbox" name="force" value="1" style="width:auto"> Giao kể cả khi tài xế chưa vào ca</label>{% endif %}
     {% endcall %}
-    {% call act('Thuê xe ngoài', 'outsource') %}<label>Đối tác<select name="partner_id">{% for p in partners %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label><label>Giá thuê<input name="partner_cost"></label><label>Ghi chú<input name="note"></label>{% endcall %}
+    {% call act('Thuê xe ngoài', 'outsource') %}<label>Đối tác<select name="partner_id">{% for p in partners %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label><label>Giá thuê<input data-money name="partner_cost"></label><label>Ghi chú<input name="note"></label>{% endcall %}
   {% endif %}
   {% if t.status in ('ASSIGNED', 'ACCEPTED') %}{% call act('Rút lệnh', 'unassign') %}<label>Lý do<input name="reason" required></label>{% endcall %}{% endif %}
-  {% if t.status == 'IN_PROGRESS' %}{% call act('Đổi tài xế cho chặng còn lại', 'reassign') %}<label>Tài xế mới<select name="driver_id">{% for d in drivers %}<option value="{{ d.id }}">{{ d.full_name }}</option>{% endfor %}</select></label><label>Xe<select name="vehicle_id"><option value="">—</option>{% for v in vehicles %}<option value="{{ v.id }}">{{ v.license_plate }}</option>{% endfor %}</select></label><label>Lý do (hỏng xe, sự cố…)<input name="reason" required></label>{% endcall %}{% endif %}
+  {% if t.status == 'IN_PROGRESS' %}{% call act('Đổi tài xế cho chặng còn lại', 'reassign') %}<label>Tài xế mới<select name="driver_id" required>{% for d in drivers if d.id != t.driver_id %}<option value="{{ d.id }}"{{ ' disabled' if d.id in on_leave }}>{{ d.driver_code }} · {{ d.full_name }}{{ ' ⚠ ' ~ problems[d.id]|join(', ') if problems[d.id] }}</option>{% endfor %}</select></label><label>Xe<select name="vehicle_id"><option value="">—</option>{% for v in equip.vehicles %}<option value="{{ v.id }}">{{ '⚠ ' if v.busy else '' }}{{ v.label }}</option>{% endfor %}</select></label><label>Lý do (hỏng xe, sự cố…)<input name="reason" required></label>{% endcall %}{% endif %}
   {% if t.status in ('PLANNED', 'ASSIGNED', 'ACCEPTED') %}{% call act('Sửa ghi chú điều độ', 'note') %}<label>Ghi chú<input name="note" value="{{ t.dispatch_note or '' }}"></label>{% endcall %}{% endif %}
   {% if t.status not in ('APPROVED', 'LOCKED', 'CANCELLED') %}{% call act('Hủy chuyến', 'cancel', 'danger') %}<label>Lý do<input name="reason" required></label>{% endcall %}{% endif %}
 {% endif %}
 {% if has_perm(P.TRIP_APPROVE) %}
   {% if t.status == 'COMPLETED' %}
     <form method="post" class="inline">{{ csrf() }}<input type="hidden" name="action" value="approve"><input type="hidden" name="version" value="{{ t.version }}"><button class="btn sm">Duyệt chuyến</button></form>
-    {% call act('Đặt tiền tay / km', 'override') %}<label>Tiền chuyến (trống = theo bảng giá)<input name="amount" value="{{ t.pay_override if t.pay_override is not none else '' }}"></label><label>Km<input name="distance_km" value="{{ t.distance_km or '' }}"></label><label>Lý do<input name="reason"></label>{% endcall %}
+    {% call act('Đặt tiền tay / km', 'override') %}<label>Tiền chuyến (trống = theo bảng giá)<input data-money name="amount" value="{{ t.pay_override if t.pay_override is not none else '' }}"></label><label>Km<input name="distance_km" value="{{ t.distance_km or '' }}"></label><label>Lý do<input name="reason"></label>{% endcall %}
   {% endif %}
-  {% if t.status in ('COMPLETED', 'APPROVED') %}{% call act('Thêm khoản tiền', 'pay_line') %}<label>Nội dung<input name="description" required></label><label>Số tiền (âm = trừ)<input name="amount" required></label>{% endcall %}{% endif %}
+  {% if t.status in ('COMPLETED', 'APPROVED') %}{% call act('Thêm khoản tiền', 'pay_line') %}<label>Nội dung<input name="description" required></label><label>Số tiền (âm = trừ)<input data-money name="amount" required></label>{% endcall %}{% endif %}
   {% if t.status == 'APPROVED' %}{% call act('Thu hồi duyệt', 'revoke', 'danger') %}<label>Lý do<input name="reason" required></label>{% endcall %}{% endif %}
 {% endif %}
 </div>
@@ -69,7 +69,7 @@
   {% if e.note %}<div>{{ e.note }}</div>{% endif %}
   {% if photos %}<div class="thumbs">{% for p in photos %}<a target="_blank" href="{{ url_for('admin.attachment', att_id=p.id) }}">{% if p.mime.startswith('image') %}<img src="{{ url_for('admin.attachment', att_id=p.id) }}" alt="">{% else %}{{ p.filename }}{% endif %}</a>{% endfor %}</div>{% endif %}
 </li>{% else %}<li class="muted">Chưa có sự kiện</li>{% endfor %}</ul></div>
-<div class="card"><h2>Chi phí của chuyến · {{ exp_total | vnd }}</h2><table>
+<div class="card" style="overflow-x:auto"><h2>Chi phí của chuyến · {{ exp_total | vnd }}</h2><table>
 <thead><tr><th>Loại phí</th><th>Cont</th><th>Hóa đơn</th><th class="num">Số tiền</th><th>Trạng thái</th><th>Hồ sơ</th></tr></thead>
 {% for e in exps %}<tr><td>{{ e.category.name }}{% if e.note %}<div class="muted">{{ e.note }}</div>{% endif %}</td><td class="mono">{{ e.container.container_no if e.container else '' }}</td><td>{{ e.invoice_no or '' }}</td><td class="num">{{ e.total | vnd }}</td><td>{{ badge(e.status, ExpStatus.LABELS.get(e.status)) }}</td>
 <td>{% for p in exp_files.get(e.id, []) %}<a target="_blank" href="{{ url_for('admin.attachment', att_id=p.id) }}">{% if p.mime.startswith('image') %}<img src="{{ url_for('admin.attachment', att_id=p.id) }}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:4px;margin-right:4px">{% else %}📄 {{ p.filename }}{% endif %}</a>{% endfor %}</td></tr>{% else %}<tr><td class="empty" colspan="6">Chưa có</td></tr>{% endfor %}</table></div>

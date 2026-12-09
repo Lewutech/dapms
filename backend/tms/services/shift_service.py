@@ -1,4 +1,4 @@
-"""M15/M16/M17-03: ca tài xế (check-in/out, GPS, vùng cho phép), vị trí, ca trực điều độ, nghỉ phép."""
+"""M15/M16/M17-03: ca tài xế (vào ca/out, GPS, vùng cho phép), vị trí, ca trực điều độ, nghỉ phép."""
 
 import math
 from datetime import date, datetime, timedelta
@@ -60,14 +60,14 @@ def check_in(user: User, vehicle_id: int, trailer_id: int | None = None, lat: fl
              odo: int | None = None, checklist: dict | None = None, photo_ids: list[int] | None = None,
              consent: bool = False, note: str | None = None) -> DriverShift:
     if not has_perm(user, P.ATT_OWN):
-        raise Forbidden("Chỉ tài xế check-in ca")
+        raise Forbidden("Chỉ tài xế mới vào ca")
     driver = db.session.execute(select(Driver).where(Driver.user_id == user.id).with_for_update()).scalar_one_or_none()
     if not driver:
         raise Forbidden("Tài khoản chưa liên kết hồ sơ tài xế")
     if driver.status != "ACTIVE":
         raise Forbidden("Hồ sơ tài xế đang ngừng hoạt động")
     if dispatch_service.open_shift(driver.id):
-        raise Conflict("Bạn đang trong ca, hãy check-out trước", code="SHIFT_OPEN")
+        raise Conflict("Bạn đang trong ca, hãy kết thúc ca trước", code="SHIFT_OPEN")
     if lat is not None and driver.location_consent_at is None:
         if not consent:
             raise Unprocessable("Cần đồng ý cho phép thu vị trí trong ca làm việc", code="CONSENT_REQUIRED")
@@ -79,14 +79,14 @@ def check_in(user: User, vehicle_id: int, trailer_id: int | None = None, lat: fl
     problems = dispatch_service.availability_problems(driver, vehicle, trailer)
     problems += _equipment_in_use(driver.id, vehicle, trailer)
     if problems:
-        raise Conflict("Không check-in được: " + "; ".join(problems), code="NOT_AVAILABLE",
+        raise Conflict("Không vào ca được: " + "; ".join(problems), code="NOT_AVAILABLE",
                        extra={"problems": problems})
     if odo is not None and odo < 0:
         raise Unprocessable("Số km không hợp lệ", field_errors={"odo": ["Không hợp lệ"]})
     loc, in_zone = nearest_checkin_location(lat, lng)
     reasons = []
     if cfg.get("shift.require_zone") and not in_zone:
-        reasons.append("Check-in ngoài điểm cho phép" if lat is not None else "Không có vị trí GPS")
+        reasons.append("Vào ca ngoài điểm cho phép" if lat is not None else "Không có vị trí GPS")
     if accuracy_m is not None and accuracy_m > int(cfg.get("shift.max_accuracy_m")):
         reasons.append(f"GPS sai số lớn ({accuracy_m:.0f} m)")
     if mock_location:
@@ -117,7 +117,7 @@ def check_in(user: User, vehicle_id: int, trailer_id: int | None = None, lat: fl
         db.session.add(LocationPing(driver_id=driver.id, shift_id=shift.id, lat=lat, lng=lng, accuracy_m=accuracy_m))
     if reasons:
         notify_service.notify(notify_service.team_staff(driver.id, ("SHIFT_LEAD",)), "shift.review",
-                              f"{driver.full_name} check-in cần xem lại", "; ".join(reasons),
+                              f"{driver.full_name} vào ca cần xem lại", "; ".join(reasons),
                               link=f"/admin/shifts/{shift.id}")
     audit("shift.checkin", "driver_shift", shift.id, after={"vehicle": vehicle.license_plate, "in_zone": in_zone})
     db.session.commit()
@@ -169,14 +169,18 @@ def check_out(user: User, lat: float | None = None, lng: float | None = None, od
                                                          DriverShift.status == ShiftStatus.OPEN).with_for_update()
                                ).scalar_one_or_none()
     if not shift:
-        raise Conflict("Bạn chưa check-in ca", code="NO_OPEN_SHIFT")
+        raise Conflict("Bạn chưa vào ca", code="NO_OPEN_SHIFT")
     running = db.session.scalars(select(Trip.code).where(Trip.driver_id == driver.id,
                                                          Trip.status == TripStatus.IN_PROGRESS)).all()
     if running:
         raise Conflict(f"Còn chuyến đang chạy ({', '.join(running)}). Hoàn thành hoặc báo trưởng ca bàn giao.",
                        code="TRIP_RUNNING")
+    if odo is None and shift.vehicle_id:
+        raise Unprocessable("Nhập số Km đồng hồ cuối ca trước khi kết thúc ca", code="ODO_REQUIRED",
+                            field_errors={"odo": ["Bắt buộc"]})
     if odo is not None and shift.odo_start is not None and odo < shift.odo_start:
-        raise Unprocessable("Km cuối ca nhỏ hơn km đầu ca", field_errors={"odo": ["Không hợp lệ"]})
+        raise Unprocessable(f"Km cuối ca ({odo:,}) nhỏ hơn Km đầu ca ({shift.odo_start:,})".replace(",", "."),
+                            field_errors={"odo": ["Không hợp lệ"]})
     _, in_zone = nearest_checkin_location(lat, lng)
     released = _release_unstarted_trips(driver, user, "Tài xế kết thúc ca")
     shift.checkout_at = utcnow()
@@ -188,9 +192,9 @@ def check_out(user: User, lat: float | None = None, lng: float | None = None, od
     if shift.hours and shift.hours > int(cfg.get("shift.max_hours")):
         reasons.append(f"Ca dài {shift.hours} giờ")
     if mock_location:
-        reasons.append("Phát hiện vị trí giả lập khi check-out")
+        reasons.append("Phát hiện vị trí giả lập khi kết thúc ca")
     if cfg.get("shift.checkout_require_zone") and not in_zone:
-        reasons.append("Check-out ngoài điểm cho phép" if lat is not None else "Check-out không có vị trí GPS")
+        reasons.append("Kết thúc ca ngoài điểm cho phép" if lat is not None else "Kết thúc ca không có vị trí GPS")
     if released:
         shift.note = ((shift.note or "") + f" | Trả lại lệnh: {', '.join(released)}").strip(" |")
     shift.review_reason = "; ".join(dict.fromkeys(reasons)) or None
@@ -205,10 +209,20 @@ def check_out(user: User, lat: float | None = None, lng: float | None = None, od
 def ping(user: User, points: list[dict]) -> int:
     driver = current_driver(user)
     shift = dispatch_service.open_shift(driver.id)
-    if not shift:
-        return 0  # ngoài ca: không thu vị trí
     active = db.session.scalar(select(Trip.id).where(Trip.driver_id == driver.id,
                                                      Trip.status == TripStatus.IN_PROGRESS))
+    if shift:
+        since = shift.checkin_at
+    elif dispatch_service.trip_mode():
+        # giao theo chuyến: chỉ thu vị trí khi tài xế đang có lệnh đã nhận / đang chạy
+        trip = db.session.scalar(select(Trip).where(Trip.driver_id == driver.id, Trip.status.in_(
+            [TripStatus.ACCEPTED, TripStatus.IN_PROGRESS])).order_by(Trip.accepted_at))
+        if not trip:
+            return 0
+        active = active or trip.id
+        since = trip.accepted_at or trip.created_at
+    else:
+        return 0  # ngoài ca: không thu vị trí
     n = 0
     now = utcnow()
     for p in points[:200]:
@@ -216,9 +230,9 @@ def ping(user: User, points: list[dict]) -> int:
             at = datetime.fromisoformat(p["at"]) if p.get("at") else now
             if at.tzinfo is None:  # giờ máy không kèm múi giờ: coi là giờ Việt Nam
                 at = at.replace(tzinfo=BUSINESS_TZ)
-            if at > now + timedelta(minutes=2) or at < shift.checkin_at - timedelta(minutes=5):
+            if at > now + timedelta(minutes=2) or at < since - timedelta(minutes=5):
                 continue
-            db.session.add(LocationPing(driver_id=driver.id, shift_id=shift.id, trip_id=active, at=at,
+            db.session.add(LocationPing(driver_id=driver.id, shift_id=shift.id if shift else None, trip_id=active, at=at,
                                         lat=float(p["lat"]), lng=float(p["lng"]), accuracy_m=p.get("accuracy_m"),
                                         speed_kmh=p.get("speed_kmh")))
             n += 1
@@ -234,12 +248,12 @@ def review(user: User, shift_id: int, approve: bool, note: str | None = None) ->
     if not shift or not data_scope(user).allows_driver(shift.driver):
         raise NotFound("Không tìm thấy ca")
     if shift.status == ShiftStatus.OPEN:
-        # Ca đang chạy có check-in bất thường: trưởng ca xác nhận ngay, không phải chờ tài xế check-out
+        # Ca đang chạy có vào ca bất thường: trưởng ca xác nhận ngay, không phải chờ tài xế kết thúc ca
         if not shift.review_reason:
             raise Conflict("Ca đang mở và không có gì cần xác nhận", code="INVALID_STATE")
         if not approve:
             raise Conflict("Ca đang mở: dùng \"Đóng ca\" để kết thúc hộ rồi mới loại ca", code="INVALID_STATE")
-        shift.note = ((shift.note or "") + f" | Đã xác nhận check-in ({shift.review_reason})"
+        shift.note = ((shift.note or "") + f" | Đã xác nhận vào ca ({shift.review_reason})"
                       + (f": {note}" if note else "")).strip(" |")
         shift.review_reason = None
         shift.reviewed_by, shift.reviewed_at = user.id, utcnow()
@@ -271,7 +285,7 @@ def last_activity(shift: DriverShift) -> datetime | None:
 
 
 def force_close(user: User, shift_id: int, note: str, at: datetime | None = None) -> DriverShift:
-    """Trưởng ca đóng ca hộ khi tài xế quên check-out. Giờ kết thúc = giờ nhập / hoạt động cuối / hiện tại."""
+    """Trưởng ca đóng ca hộ khi tài xế quên kết thúc ca. Giờ kết thúc = giờ nhập / hoạt động cuối / hiện tại."""
     require_perm(user, P.SHIFT_REVIEW)
     shift = db.session.get(DriverShift, shift_id)
     if not shift or shift.status != ShiftStatus.OPEN or not data_scope(user).allows_driver(shift.driver):
@@ -304,7 +318,7 @@ def shifts_stmt(user: User, date_from: date | None = None, date_to: date | None 
     if status:
         sts = status.split(",")
         cond = DriverShift.status.in_(sts)
-        if ShiftStatus.NEEDS_REVIEW in sts:  # "cần duyệt" gồm cả ca đang mở có check-in bất thường
+        if ShiftStatus.NEEDS_REVIEW in sts:  # "cần duyệt" gồm cả ca đang mở có vào ca bất thường
             cond = or_(cond, and_(DriverShift.status == ShiftStatus.OPEN, DriverShift.review_reason.isnot(None)))
         stmt = stmt.where(cond)
     if driver_id:
@@ -330,6 +344,21 @@ def live_positions(user: User) -> list[dict]:
             "at": (p.at if p else s.checkin_at).isoformat(),
             "trip": {"id": trip.id, "code": trip.code, "status": trip.status} if trip else None,
         })
+    # giao theo chuyến: tài xế không vào ca nhưng đang chạy lệnh
+    seen = {x["driver_id"] for x in out}
+    stmt = data_scope(user).apply(select(Trip).where(Trip.status.in_([TripStatus.ACCEPTED, TripStatus.IN_PROGRESS]),
+                                                     Trip.driver_id.isnot(None)), Trip.driver_id)
+    for trip in db.session.scalars(stmt.order_by(Trip.id)):
+        if trip.driver_id in seen:
+            continue
+        seen.add(trip.driver_id)
+        p = db.session.scalar(select(LocationPing).where(LocationPing.driver_id == trip.driver_id)
+                              .order_by(LocationPing.at.desc()).limit(1))
+        if not p or p.at < (trip.accepted_at or trip.created_at) - timedelta(hours=1):
+            continue
+        out.append({"driver_id": trip.driver_id, "driver": trip.driver.full_name, "code": trip.driver.driver_code,
+                    "plate": trip.vehicle.license_plate if trip.vehicle else None, "lat": p.lat, "lng": p.lng,
+                    "at": p.at.isoformat(), "trip": {"id": trip.id, "code": trip.code, "status": trip.status}})
     return out
 
 

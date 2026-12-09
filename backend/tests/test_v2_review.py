@@ -31,7 +31,7 @@ def test_checkout_releases_unstarted_trips(api):
     shift_in(api)
     api.post("dieudo", f"/api/v1/trips/{t['id']}/assign", json={"driver_id": 1})
     api.post("taixe1", f"/api/v1/trips/{t['id']}/accept")
-    r = api.post("taixe1", "/api/v1/me/shift/check-out", json=BAIXE)
+    r = api.post("taixe1", "/api/v1/me/shift/check-out", json={**BAIXE, "odo": 1000})
     assert r.status_code == 200 and "Trả lại lệnh" in (r.get_json()["note"] or "")
     assert api.get("dieudo", f"/api/v1/trips/{t['id']}").get_json()["status"] == "PLANNED"
     notes = api.get("dieudo", "/api/v1/me/notifications").get_json()["items"]
@@ -39,6 +39,7 @@ def test_checkout_releases_unstarted_trips(api):
 
 
 def test_accept_requires_open_shift(api):
+    api.patch("ketoan", "/api/v1/settings", json={"dispatch.mode": "SHIFT"})
     t = new_trip(api)
     r = api.post("truongca", f"/api/v1/trips/{t['id']}/assign", json={"driver_id": 1, "force": True})
     assert r.status_code == 200
@@ -138,11 +139,11 @@ def test_shift_lead_confirms_open_checkin_from_notification(api, app, client):
     assert [x["id"] for x in pending] == [s["id"]]
     _web_login(client, "truongca")
     token = _csrf(client, link)
-    assert "Xác nhận check-in" in client.get(link).get_data(as_text=True)
+    assert "Xác nhận vào ca" in client.get(link).get_data(as_text=True)
     r = client.post(link, data={"_csrf": token, "shift_id": s["id"], "action": "approve", "note": "ok"},
                     headers={"Referer": link})
     assert r.status_code == 302
     got = api.get("truongca", "/api/v1/shifts").get_json()["items"][0]
     assert got["status"] == "OPEN" and not got["review_reason"]
     # check-out bình thường sau khi đã xác nhận: không phải duyệt lại
-    assert api.post("taixe1", "/api/v1/me/shift/check-out", json=BAIXE).get_json()["status"] == "CLOSED"
+    assert api.post("taixe1", "/api/v1/me/shift/check-out", json={**BAIXE, "odo": 1000}).get_json()["status"] == "CLOSED"

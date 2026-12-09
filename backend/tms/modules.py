@@ -11,25 +11,35 @@ from flask import current_app
 # khóa -> (tên, mô tả)
 MODULES: dict[str, tuple[str, str]] = {
     "dispatch": ("Điều độ & chuyến", "Lệnh điều độ, đơn hàng / container, bảng điều độ, ca trực, lệnh trên app tài xế"),
-    "tracking": ("Ca tài xế & GPS", "Check-in / check-out ca có GPS, bản đồ theo dõi vị trí"),
+    "tracking": ("Theo dõi vị trí & ca tài xế", "Vào ca / kết thúc ca có định vị, bản đồ theo dõi"),
     "attendance": ("Chấm công theo ngày", "Chấm công ngày, loại container & khu vực, đơn giá theo loại container"),
-    "finance": ("Tiền & chi phí", "Tạm ứng, chi phí chuyến, đề nghị giải trừ, công nợ, thưởng / phạt tài xế"),
+    "finance": ("Chi phí, tạm ứng & giải trừ", "Chi phí chuyến, giải trừ theo chuyến, đề nghị giải trừ, tạm ứng, công nợ, thưởng / phạt"),
     "payroll": ("Lương tài xế", "Kỳ lương, tính và chốt lương tài xế, phiếu lương, file chuyển khoản"),
-    "reports": ("Báo cáo & lãi lỗ", "Lãi lỗ chuyến, báo cáo vận hành, chi phí theo khách"),
-    "hr": ("Nhân sự", "Hồ sơ nhân viên, bảng công, lương nhân viên, bảo hiểm, thuế TNCN"),
+    "reports": ("Báo cáo & lãi lỗ", "Tổng hợp chi phí, lãi lỗ chuyến, báo cáo vận hành"),
+    "hr": ("Nhân sự văn phòng", "Hồ sơ nhân viên, bảng công, lương nhân viên, bảo hiểm, thuế TNCN"),
     "plan": ("Kế hoạch & công việc", "Công việc, nhắc việc, kế hoạch mốc thời gian"),
     "mobile": ("Ứng dụng di động", "Đăng nhập và dùng app TMS (tài xế và nhân viên)"),
 }
+
+# Nhóm module theo phân hệ (console hiện theo nhóm, khớp menu trang quản trị)
+MODULE_SECTIONS: list[tuple[str, tuple[str, ...]]] = [
+    ("Điều độ", ("dispatch", "tracking")),
+    ("Tài xế & đội xe", ("attendance",)),
+    ("Kế toán", ("finance", "payroll")),
+    ("Báo cáo", ("reports",)),
+    ("Nhân sự", ("hr",)),
+    ("Tiện ích", ("plan", "mobile")),
+]
 
 # Đường dẫn (sau /admin hoặc /api/v1) -> module. Khớp nguyên đoạn: "/reports" không khớp "/reports2".
 ADMIN_PATHS: dict[str, tuple[str, ...]] = {
     "dispatch": ("/dispatch", "/orders", "/trips", "/duty"),
     "tracking": ("/shifts", "/tracking", "/tracking.json"),
-    "attendance": ("/attendances", "/catalog", "/pricing"),
-    "finance": ("/advances", "/expenses", "/settlement-requests", "/ledger", "/pay-items"),
-    "payroll": ("/periods", "/payroll-periods", "/me/payslips", "/reports", "/hr/driver-payslips"),
-    "reports": ("/profit", "/reports2"),
-    "hr": ("/hr",),
+    "attendance": ("/attendances", "/att-overview", "/catalog", "/pricing"),
+    "finance": ("/advances", "/expenses", "/settlement-requests", "/ledger", "/pay-items", "/settle"),
+    "payroll": ("/periods", "/payroll-periods", "/reports", "/hr/driver-payslips"),
+    "reports": ("/profit", "/reports2", "/cost-dashboard"),
+    "hr": ("/hr", "/me/payslips"),
     "plan": ("/plan", "/tasks"),
 }
 API_PATHS: dict[str, tuple[str, ...]] = {
@@ -93,6 +103,50 @@ def disabled() -> frozenset[str]:
 
 def enabled(key: str) -> bool:
     return key not in disabled()
+
+
+def enabled_any(*keys: str) -> bool:
+    """Ít nhất một module trong danh sách đang bật (vd cấu hình bảo hiểm dùng cho cả lương tài xế lẫn nhân sự)."""
+    off = disabled()
+    return any(k not in off for k in keys)
+
+
+# Quyền thuộc module nào: module tắt thì màn Phân quyền ẩn quyền đó (quyền vẫn giữ nguyên trong dữ liệu)
+PERM_MODULE: dict[str, str] = {
+    "dispatch.manage": "dispatch", "trip.approve": "dispatch", "duty.manage": "dispatch",
+    "tracking.view": "tracking", "shift.review": "tracking",
+    "attendance.view": "attendance", "attendance.review": "attendance", "attendance.revoke": "attendance",
+    "catalog.manage": "attendance", "pricing.manage": "attendance",
+    "period.view": "payroll", "period.manage": "payroll", "period.approve": "payroll", "period.close": "payroll",
+    "payroll.view": "payroll", "adjustment.create": "payroll", "adjustment.approve": "payroll",
+    "advance.approve": "finance", "cash.manage": "finance", "expense.view": "finance", "expense.review": "finance",
+    "expense.mgr_approve": "finance", "settlement.manage": "finance", "payitem.create": "finance",
+    "payitem.approve": "finance",
+    "report.profit": "reports",
+    "hr.view": "hr", "hr.manage": "hr", "hr.payroll": "hr",
+    "task.manage": "plan",
+}
+
+# Vai trò gắn với một module: module tắt thì không chọn vai trò này khi tạo tài khoản mới
+ROLE_MODULE: dict[str, tuple[str, ...]] = {"HR": ("hr",), "CLOSER": ("payroll", "hr"), "CASHIER": ("finance",)}
+
+
+def setting_modules(key: str, group: str) -> tuple[str, ...]:
+    """Module mà một dòng cấu hình phục vụ (bật ít nhất một module thì mới hiện); () = luôn hiện."""
+    if key == "driver.web_login":
+        return ()
+    if key == "payroll.period_end_alert_days":
+        return ("payroll",)
+    return {
+        "Tiền chuyến": ("payroll", "reports"), "Doanh thu": ("reports",), "Điều độ": ("dispatch",),
+        "Ca làm việc": ("tracking",), "Lương": ("payroll",), "Bảo hiểm & thuế": ("payroll", "hr"),
+        "Nhân sự": ("hr",), "Kế hoạch": ("plan",), "Tạm ứng": ("finance",), "Chi phí": ("finance",),
+    }.get(group, ())
+
+
+def perm_visible(perm: str) -> bool:
+    m = PERM_MODULE.get(perm)
+    return m is None or m not in disabled()
 
 
 def normalize(keys) -> list[str]:

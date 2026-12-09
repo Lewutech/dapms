@@ -33,10 +33,9 @@ from ..models import (
     ReqStatus,
     ShiftStatus,
     ShippingLine,
-    Trailer,
+    Trip,
     TripStatus,
     User,
-    Vehicle,
 )
 from ..services import (
     attachment_service,
@@ -224,15 +223,17 @@ def dispatch_new():
         return redirect(url_for("admin.order_detail", order_id=o.id))
     on_shift = {sh.driver_id: sh for sh in db.session.scalars(select(DriverShift).where(
         DriverShift.status == ShiftStatus.OPEN))}
+    busy = dict(db.session.execute(select(Trip.driver_id, func.count()).where(
+        Trip.driver_id.isnot(None), Trip.status.in_(TripStatus.ACTIVE)).group_by(Trip.driver_id)).all())
     return render_template(
-        "admin/dispatch_new.html", OrderKind=OrderKind, drivers=_drivers(), on_shift=on_shift,
+        "admin/dispatch_new.html", OrderKind=OrderKind, drivers=_drivers(), on_shift=on_shift, busy=busy,
+        on_leave=dispatch_service.on_leave_ids(),
+        trip_mode=dispatch_service.trip_mode(),
         customers=db.session.scalars(select(Customer).where(Customer.active.is_(True)).order_by(Customer.name)).all(),
         lines=db.session.scalars(select(ShippingLine).order_by(ShippingLine.code)).all(),
         locations=db.session.scalars(select(Location).where(Location.active.is_(True))
                                      .order_by(Location.kind, Location.name)).all(),
-        vehicles=db.session.scalars(select(Vehicle).where(Vehicle.status == "ACTIVE")
-                                    .order_by(Vehicle.license_plate)).all(),
-        trailers=db.session.scalars(select(Trailer).where(Trailer.status == "ACTIVE").order_by(Trailer.plate)).all(),
+        equip=dispatch_service.equipment_board(),
         sizes=["20DC", "40DC", "40HC", "45HC", "20RF", "40RF", "20OT", "40OT", "20FR", "40FR"])
 
 
@@ -338,12 +339,11 @@ def trip_detail(trip_id):
     return render_template("admin/trip_detail.html", t=t, evs=evs, preview=preview, exps=exps, exp_files=exp_files,
                            exp_total=exp_total, TripStatus=TripStatus,
                            LegType=LegType, drivers=_drivers(),
-                           vehicles=db.session.scalars(select(Vehicle).where(Vehicle.status == "ACTIVE")
-                                                       .order_by(Vehicle.license_plate)).all(),
-                           trailers=db.session.scalars(select(Trailer).where(Trailer.status == "ACTIVE")
-                                                       .order_by(Trailer.plate)).all(),
+                           equip=dispatch_service.equipment_board(exclude_trip_id=t.id),
                            partners=db.session.scalars(select(Partner).where(Partner.active.is_(True))).all(),
-                           problems={d.id: dispatch_service.availability_problems(d, None, None) for d in _drivers()})
+                           problems={d.id: dispatch_service.availability_problems(d, None, None)
+                                     + dispatch_service.leave_problems(d) for d in _drivers()},
+                           on_leave=dispatch_service.on_leave_ids())
 
 
 @bp.route("/attachments/<int:att_id>")
@@ -393,6 +393,8 @@ def tracking_json():
 @bp.route("/duty", methods=["GET", "POST"])
 @page(P.DUTY)
 def duty():
+    if not settings_service.get("dispatch.duty_enabled"):  # công ty không dùng ca trực điều độ
+        return render_template("admin/duty_off.html")
     if request.method == "POST":
         if request.form.get("action") == "handover":
             shift_service.handover(g.user, f_int("duty_id", True), f_str("note", True), f_int("to_user_id"))
@@ -500,7 +502,10 @@ def settlement_request_detail(req_id):
             flash("Đã trả lại phiếu cho tài xế", "success")
         return redirect(url_for("admin.settlement_request_detail", req_id=req_id))
     files = {e.id: attachment_service.list_for("EXPENSE", e.id) for e in r.expenses}
+    from ..services import settlement_service
+
     return render_template("admin/settlement_request_detail.html", r=r, files=files,
+                           checks=settlement_service.expense_checks(r.trip, list(r.expenses), files),
                            req_files=attachment_service.list_for("SETTLEMENT_REQ", r.id), ExpStatus=ExpStatus,
                            MgrStatus=MgrStatus, ReqStatus=ReqStatus,
                            balance=cash_service.ledger_balance(r.driver_id))
@@ -586,7 +591,11 @@ def leaves():
 @bp.route("/settings", methods=["GET", "POST"])
 @page(P.SETTINGS, P.PAYRULES)
 def settings():
-    items = [i for i in settings_service.all_settings() if i["group"] not in settings_service.UI_GROUPS]
+    from ..modules import enabled_any, setting_modules
+
+    # ẩn cấu hình thuộc module công ty chưa dùng (console tắt); dòng bị ẩn không gửi lên nên giữ nguyên giá trị
+    items = [i for i in settings_service.all_settings() if i["group"] not in settings_service.UI_GROUPS
+             and (not (mods := setting_modules(i["key"], i["group"])) or enabled_any(*mods))]
     if request.method == "POST":
         if not has_perm(g.user, P.SETTINGS):
             abort(403)
@@ -596,6 +605,8 @@ def settings():
                 continue
             if it["kind"] == "bool":
                 v = "on" in request.form.getlist(k)
+            elif it["kind"] == "list" and k == "trip.photo_required_legs":  # ô chọn theo loại chặng
+                v = [x for x in request.form.getlist(k) if x]
             elif it["kind"] == "list":
                 v = [x.strip() for x in (request.form.get(k) or "").split(",") if x.strip()]
             elif it["kind"] == "brackets":
@@ -610,7 +621,7 @@ def settings():
                 try:
                     v = json.loads(request.form.get(k) or "null")
                 except ValueError as exc:
-                    raise AppError(f"{k}: JSON không hợp lệ", status=422) from exc
+                    raise AppError(f"{it['description']}: dữ liệu không đúng định dạng", status=422) from exc
             else:
                 v = request.form.get(k)
             if v != it["value"]:
@@ -621,7 +632,9 @@ def settings():
     groups: dict[str, list] = {}
     for it in items:
         groups.setdefault(it["group"], []).append(it)
-    return render_template("admin/settings.html", groups=groups)
+    from ..services.doc_reader import ai_key_configured
+
+    return render_template("admin/settings.html", groups=groups, doc_ai_key=ai_key_configured())
 
 
 @bp.route("/branding", methods=["GET", "POST"])

@@ -1,0 +1,23 @@
+{% extends "admin/base.html" %}
+{% from "admin/_icons.html" import icon %}
+{% block title %}Trang chủ{% endblock %}
+{% block content %}
+<div class="home-wrap">
+  <div class="home-hello">
+    <h1>Xin chào, {{ g.user.full_name or g.user.username }}</h1>
+    <p>{{ Role.LABELS[g.user.role] }} · Chọn phân hệ để bắt đầu làm việc</p>
+  </div>
+  <div class="home-grid">
+    {% for t in tiles %}
+    <a class="mod-tile" href="{{ t.url }}" data-mem title="{{ t.desc }}{% for label, n in t.todo %}&#10;• {{ label }}: {{ n }}{% endfor %}">
+      <span class="mt-ic">{{ icon(t.icon, 26) }}</span>
+      <span class="mt-name">{{ t.title }}</span>
+      {% if t.count %}<span class="mt-badge" aria-label="{{ t.count }} việc chờ xử lý">{{ t.count if t.count < 100 else '99+' }}</span>{% endif %}
+      <span class="mt-go">{{ t.count ~ ' việc chờ xử lý' if t.count else 'Mở phân hệ' }} {{ icon('chev', 13) }}</span>
+    </a>
+    {% else %}
+    <div class="card empty">Tài khoản chưa được giao chức năng nào. Liên hệ quản trị để được phân quyền.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

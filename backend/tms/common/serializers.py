@@ -42,7 +42,17 @@ def user_out(u: User) -> dict:
         "permissions": sorted(ROLE_PERMS_OF(u.role)),
         "tenant": _tenant(),
         "modules_off": sorted(_modules_off()),
+        "dispatch_mode": _dispatch_mode(),
     }
+
+
+def _dispatch_mode() -> str:
+    from ..services import dispatch_service
+
+    try:
+        return "TRIP" if dispatch_service.trip_mode() else "SHIFT"
+    except Exception:  # noqa: BLE001
+        return "TRIP"
 
 
 def _modules_off():
@@ -58,9 +68,9 @@ def _role_label(role: str) -> str:
 
 
 def ROLE_PERMS_OF(role: str) -> set:  # noqa: N802
-    from .rbac import ROLE_PERMS
+    from .rbac import role_perms
 
-    return ROLE_PERMS.get(role, set())
+    return role_perms(role)
 
 
 def _tenant() -> dict | None:

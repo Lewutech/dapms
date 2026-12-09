@@ -105,6 +105,9 @@ class AppSession extends ChangeNotifier {
       ((user?['permissions'] as List?) ?? const []).contains(perm) && moduleOn(_permModule[perm] ?? '');
 
   /// Module chức năng công ty đang dùng (console bật / tắt riêng từng công ty).
+  /// Công ty giao việc theo chuyến (mặc định) hay theo ca.
+  bool get tripMode => (user?['dispatch_mode'] ?? 'TRIP') != 'SHIFT';
+
   bool moduleOn(String module) => !((user?['modules_off'] as List?) ?? const []).contains(module);
 
   static const _permModule = {
@@ -116,6 +119,17 @@ class AppSession extends ChangeNotifier {
     'cash.manage': 'finance',
     'expense.review': 'finance',
     'payitem.approve': 'finance',
+    'expense.mgr_approve': 'finance',
+    'settlement.manage': 'finance',
+    'expense.view': 'finance',
+    'duty.manage': 'dispatch',
+    'period.view': 'payroll',
+    'period.manage': 'payroll',
+    'payroll.view': 'payroll',
+    'report.profit': 'reports',
+    'hr.view': 'hr',
+    'hr.manage': 'hr',
+    'hr.payroll': 'hr',
     'task.manage': 'plan',
   };
 
@@ -132,6 +146,22 @@ class AppSession extends ChangeNotifier {
     driver = null;
     state = SessionState.signedOut;
     notifyListeners();
+  }
+
+  /// Tải lại quyền và module công ty (console có thể vừa bật / tắt module) khi app quay lại màn hình.
+  DateTime? _lastRefresh;
+  Future<void> refreshAccess() async {
+    if (state != SessionState.signedIn) return;
+    final now = DateTime.now();
+    if (_lastRefresh != null && now.difference(_lastRefresh!) < const Duration(seconds: 30)) return;
+    _lastRefresh = now;
+    try {
+      final me = await api.get('/api/v1/auth/me');
+      user = me;
+      notifyListeners();
+    } catch (_) {
+      // mất mạng / phiên hết hạn: giữ nguyên, lần sau thử lại
+    }
   }
 
   Future<void> _loadProfile() async {
@@ -151,12 +181,16 @@ class AppSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Danh mục cho chấm công / vào ca. Module công ty không dùng thì bỏ qua; lỗi danh mục không chặn đăng nhập.
   Future<void> loadCatalog() async {
     final q = {'active': 'true', 'limit': '500'};
+    const empty = <String, dynamic>{'items': []};
+    Future<Map<String, dynamic>> safe(Future<Map<String, dynamic>> f) => f.catchError((_) => empty);
+    final att = moduleOn('attendance');
     final results = await Future.wait([
-      api.get('/api/v1/work-types', query: q),
-      api.get('/api/v1/areas', query: q),
-      api.get('/api/v1/vehicles', query: {'status': 'ACTIVE', 'limit': '200'}),
+      att ? safe(api.get('/api/v1/work-types', query: q)) : Future.value(empty),
+      att ? safe(api.get('/api/v1/areas', query: q)) : Future.value(empty),
+      safe(api.get('/api/v1/vehicles', query: {'status': 'ACTIVE', 'limit': '200'})),
     ]);
     List<Map<String, dynamic>> items(Map<String, dynamic> r) => (r['items'] as List).cast<Map<String, dynamic>>();
     workTypes = items(results[0]).map(Option.fromJson).toList();

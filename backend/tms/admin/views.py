@@ -1,3 +1,4 @@
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -82,7 +83,8 @@ def login():
             if not nxt.startswith(request.script_root + "/admin/") and nxt != request.script_root + "/admin":
                 nxt = url_for("admin.dashboard")
             if user.role == Role.DRIVER:
-                nxt = url_for("admin.driver_portal")
+                m = re.search(r"/admin/trips/(\d+)$", nxt.split("?")[0])
+                nxt = url_for("admin.driver_portal") + (f"#trip-{m.group(1)}" if m else "")
             if user.must_change_password:
                 flash("Vui lòng đổi mật khẩu trước khi tiếp tục", "info")
                 return redirect(url_for("admin.password"))
@@ -156,6 +158,73 @@ def _period_from_args():
 @bp.get("/")
 @page()
 def dashboard():
+    """Trang chủ: toàn bộ chức năng theo phân hệ (đúng quyền + module công ty) và việc đang chờ xử lý."""
+    from .support import SECTION_DESC, menu_sections
+
+    sections = [s for s in menu_sections(g.user) if any(ep != "admin.dashboard" for _l, ep in s["items"])]
+    todo = _home_todo()
+    tiles = []
+    for sec in sections:
+        eps = [ep for _l, ep in sec["items"] if ep != "admin.dashboard"]
+        tiles.append({"title": HOME_TITLE.get(sec["title"], sec["title"]), "icon": sec["icon"], "url": url_for(eps[0]),
+                      "desc": SECTION_DESC.get(sec["title"], ""), "count": sum(n for _l, n, ep in todo if ep in eps),
+                      "todo": [(label, n) for label, n, ep in todo if ep in eps]})
+    return render_template("admin/home.html", tiles=tiles, home=True)
+
+
+HOME_TITLE = {"Chung": "Thông báo & công việc"}
+
+
+def _home_todo() -> list[tuple[str, int, str]]:
+    """(việc, số lượng, endpoint) đang chờ người dùng này xử lý; chỉ việc thuộc quyền + module đang bật."""
+    from ..models import (
+        Advance,
+        AdvStatus,
+        Expense,
+        ExpStatus,
+        LeaveRequest,
+        SettlementRequest,
+        Trip,
+        TripStatus,
+    )
+    from ..modules import enabled
+
+    u, out = g.user, []
+
+    def add(label, ep, stmt):
+        n = db.session.scalar(stmt) or 0
+        if n:
+            out.append((label, n, ep))
+
+    if enabled("dispatch") and has_perm(u, P.DISPATCH):
+        add("Chuyến chờ giao tài xế", "admin.trips", select(func.count(Trip.id)).where(Trip.status == TripStatus.PLANNED))
+    if enabled("dispatch") and has_perm(u, P.TRIP_APPROVE):
+        add("Chuyến hoàn thành chờ duyệt", "admin.trips",
+            select(func.count(Trip.id)).where(Trip.status == TripStatus.COMPLETED))
+    if enabled("finance") and has_perm(u, P.EXPENSE_REVIEW):
+        add("Chi phí chờ kế toán kiểm tra", "admin.settle_trips",
+            select(func.count(Expense.id)).where(Expense.status == ExpStatus.SUBMITTED))
+    if enabled("finance") and has_perm(u, P.SETTLEMENT):
+        add("Phiếu đề nghị giải trừ chờ xử lý", "admin.settlement_requests",
+            select(func.count(SettlementRequest.id)).where(SettlementRequest.status == "SUBMITTED"))
+    if enabled("finance") and has_perm(u, P.ADV_APPROVE):
+        add("Tạm ứng chờ duyệt", "admin.advances",
+            select(func.count(Advance.id)).where(Advance.status == AdvStatus.REQUESTED))
+    if enabled("finance") and has_perm(u, P.CASH):
+        add("Tạm ứng đã duyệt chờ chi", "admin.advances",
+            select(func.count(Advance.id)).where(Advance.status == AdvStatus.APPROVED))
+    if has_perm(u, P.LEAVE_APPROVE):
+        add("Đơn nghỉ chờ duyệt", "admin.leaves",
+            select(func.count(LeaveRequest.id)).where(LeaveRequest.status == "PENDING"))
+    if enabled("attendance") and has_perm(u, P.ATT_REVIEW):
+        add("Chấm công chờ duyệt", "admin.attendances",
+            select(func.count(Attendance.id)).where(Attendance.status == AttStatus.SUBMITTED))
+    return out
+
+
+@bp.get("/att-overview")
+@page(P.ATT_VIEW, P.ATT_REVIEW, P.PERIOD_VIEW)
+def att_overview():
     periods = db.session.scalars(select(PayrollPeriod).order_by(PayrollPeriod.year.desc(), PayrollPeriod.month.desc())).all()
     period = _period_from_args()
     scope = data_scope(g.user)
@@ -203,7 +272,7 @@ def dashboard():
 @page(P.ATT_REVIEW, P.ATT_VIEW)
 def attendances():
     period = _period_from_args()
-    # Mặc định hiện mọi phiếu (kể cả tài xế vừa check-in, chưa gửi duyệt); lọc "Chờ duyệt" bằng tham số status
+    # Mặc định hiện mọi phiếu (kể cả tài xế vừa vào ca, chưa gửi duyệt); lọc "Chờ duyệt" bằng tham số status
     status = request.args.get("status", "")
     stmt = attendance_service.history_stmt(
         g.user, status=status or None, driver_id=a_int("driver_id"), period_id=period.id if period else None)
@@ -569,7 +638,16 @@ def users():
     stmt = user_service.list_users(request.args.get("q"))
     edit = db.session.get(User, a_int("edit")) if a_int("edit") else None
     return render_template("admin/users.html", data=paged(stmt, 50), edit=edit,
-                           teams=db.session.scalars(select(Team).order_by(Team.code)).all(), roles=Role.LABELS)
+                           teams=db.session.scalars(select(Team).order_by(Team.code)).all(), roles=Role.LABELS,
+                           role_choices=_role_choices(edit))
+
+
+def _role_choices(edit) -> dict:
+    """Vai trò chọn được khi tạo / sửa tài khoản: bỏ vai trò thuộc module công ty đang tắt (trừ vai trò đang có)."""
+    from ..modules import ROLE_MODULE, enabled_any
+
+    return {k: v for k, v in Role.LABELS.items()
+            if k not in ROLE_MODULE or enabled_any(*ROLE_MODULE[k]) or (edit is not None and edit.role == k)}
 
 
 @bp.get("/audit", endpoint="audit")

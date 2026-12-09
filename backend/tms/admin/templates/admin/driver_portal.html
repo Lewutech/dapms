@@ -32,17 +32,20 @@
 <div class="head"><div><h1>Cổng tài xế</h1>
 <p class="sub">Các chức năng như trên app tài xế: ca làm việc, nhận lệnh và báo mốc chuyến, kê chi phí kèm chứng từ, đề nghị giải trừ, tạm ứng, nghỉ phép, phiếu lương. Dữ liệu đi đúng luồng như app.</p></div></div>
 <nav class="dp-tabs" id="dpTabs">
-  <button data-v="home">Trang chủ</button><button data-v="trips">Chuyến</button><button data-v="expenses">Chi phí</button>
-  <button data-v="requests">Giải trừ</button><button data-v="advances">Tạm ứng</button><button data-v="leaves">Nghỉ phép</button>
-  <button data-v="pay">Lương & công nợ</button>
+  <button data-v="home">Trang chủ</button>{% if module_on('dispatch') %}<button data-v="trips">Chuyến</button>{% endif %}
+  {% if module_on('finance') %}<button data-v="expenses">Chi phí</button><button data-v="requests">Giải trừ</button><button data-v="advances">Tạm ứng</button>{% endif %}
+  <button data-v="leaves">Nghỉ phép</button>
+  {% if module_on('payroll', 'finance') %}<button data-v="pay">{{ 'Lương & công nợ' if module_on('payroll') and module_on('finance') else ('Lương' if module_on('payroll') else 'Công nợ') }}</button>{% endif %}
 </nav>
 <div id="dpView"><div class="card muted">Đang tải…</div></div>
-<div id="dpCfg" hidden data-api="{{ request.script_root }}/api/v1" data-token="{{ url_for('admin.driver_token') }}"
+<div id="dpCfg" hidden data-off="{{ module_off_list() | join(',') }}" data-api="{{ request.script_root }}/api/v1" data-token="{{ url_for('admin.driver_token') }}"
      data-att="{{ url_for('admin.attachment', att_id=0) }}" data-csrf="{{ csrf_token() }}"></div>
 <script>
 {% raw %}
 (function () {
   const cfg = document.getElementById('dpCfg').dataset;
+  const OFF = new Set((cfg.off || '').split(',').filter(Boolean));   // module công ty chưa dùng (console tắt)
+  const on = (m) => !OFF.has(m);
   const view = document.getElementById('dpView');
   let token = null;
 
@@ -145,6 +148,7 @@
     view.innerHTML = '<div class="card muted">Đang tải…</div>';
     try {
       await views[name](arg);
+      if (window.tmsMoney) window.tmsMoney.prepare(view);
     } catch (e) {
       view.innerHTML = `<div class="flash error">${esc(e.message || e)}</div><button class="btn ghost" id="dpRetry">Thử lại</button>`;
       $('#dpRetry').onclick = () => show(name, arg);
@@ -163,18 +167,25 @@
       <div class="card stat"><div class="k">Tài xế</div><div class="v" style="font-size:18px">${esc(s.driver.name)}</div><div class="muted">${esc(s.driver.code)}</div></div>
       <div class="card stat"><div class="k">Chuyến xong tháng này</div><div class="v">${s.month_trips_done}</div><div class="muted">${s.month_trips_approved} đã duyệt</div></div>
       <div class="card stat"><div class="k">Tiền chuyến đã duyệt</div><div class="v" style="font-size:20px">${vnd(s.month_trip_pay)}</div></div>
-      <div class="card stat"><div class="k">Dư nợ tạm ứng</div><div class="v" style="font-size:20px">${vnd(s.advance_balance)}</div></div>
+      ${on('finance') ? `<div class="card stat"><div class="k">Dư nợ tạm ứng</div><div class="v" style="font-size:20px">${vnd(s.advance_balance)}</div></div>` : ''}
     </div>`;
     const sh = s.shift;
-    if (sh) {
+    const tripMode = s.dispatch_mode !== 'SHIFT';
+    const tripsHtml = '<div class="dp-sec">Lệnh ' + (tripMode ? 'của tôi' : 'đang thực hiện') + '</div>' +
+      (s.active_trips.length ? s.active_trips.map(tripCard).join('') : '<div class="card empty">Chưa có lệnh. Điều độ giao lệnh sẽ báo về đây.</div>');
+    if (tripMode && on('dispatch')) html += tripsHtml;
+    if (!on('tracking')) {
+      // công ty không dùng ca tài xế: bỏ phần vào ca / kết thúc ca
+    } else if (sh) {
       html += `<div class="card"><div class="dp-row"><div><h2 style="margin:0">Ca hôm nay</h2>
         <div class="muted">Xe ${esc(sh.plate || '—')}${sh.trailer ? ' · Romooc ' + esc(sh.trailer) : ''} · Vào ca ${hm(sh.checkin_at)}${sh.odo_start != null ? ' · Km đầu ' + sh.odo_start : ''}</div></div>
         ${badge(sh.status, sh.status_label)}</div>
-        <div class="form dp-form" style="margin-top:12px"><label>Km cuối ca<input id="odoEnd" inputmode="numeric"></label>
-        <label>Ghi chú<input id="outNote"></label><div><button class="btn warn" id="btnOut">Check-out kết thúc ca</button></div></div></div>`;
+        <div class="form dp-form" style="margin-top:12px"><label>Km cuối ca *<input id="odoEnd" inputmode="numeric" required placeholder="${sh.odo_start != null ? 'Từ ' + sh.odo_start + ' trở lên' : ''}"></label>
+        <label>Ghi chú<input id="outNote"></label><div><button class="btn warn" id="btnOut">Kết thúc ca</button></div></div></div>`;
     } else {
       const o = await get('/me/shift/options');
-      html += `<div class="card"><h2 style="margin-top:0">Check-in nhận xe đầu ca</h2>
+      html += (tripMode ? `<details class="card" style="margin-top:14px"><summary><strong>Vào ca (không bắt buộc)</strong> <span class="muted">· công ty giao việc theo chuyến, nhận lệnh và báo mốc ngay trên từng chuyến</span></summary>` : '<div class="card">') +
+        `<h2 style="margin-top:${tripMode ? '12px' : '0'}">Vào ca – nhận xe đầu ca</h2>
         <div class="form dp-form">
           <label>Xe<select id="ciVeh">${o.vehicles.map((v) => `<option value="${v.id}" ${v.id === o.default_vehicle_id ? 'selected' : ''}>${esc(v.plate)}</option>`).join('')}</select></label>
           <label>Romooc<select id="ciTrl"><option value="">—</option>${o.trailers.map((t) => `<option value="${t.id}">${esc(t.plate)}</option>`).join('')}</select></label>
@@ -182,20 +193,21 @@
           <label>Ghi chú<input id="ciNote"></label>
           <label>Ảnh xe / đồng hồ km<input type="file" id="ciPhotos" accept="image/*" multiple></label>
           ${o.consent_given ? '' : '<label class="chk wide"><input type="checkbox" id="ciConsent"> Tôi đồng ý chia sẻ vị trí trong giờ làm việc</label>'}
-          <div><button class="btn" id="btnIn">Check-in</button></div>
+          <div><button class="btn" id="btnIn">Vào ca</button></div>
         </div>
-        <p class="muted" style="margin-bottom:0">Trình duyệt chỉ gửi được vị trí khi trang chạy HTTPS; truy cập bằng địa chỉ IP thì ca sẽ ghi nhận không có vị trí (trưởng ca duyệt).</p></div>`;
+        <p class="muted" style="margin-bottom:0">Trình duyệt chỉ gửi được vị trí khi trang chạy HTTPS; truy cập bằng địa chỉ IP thì ca sẽ ghi nhận không có vị trí (trưởng ca duyệt).</p>` + (tripMode ? '</details>' : '</div>');
     }
-    html += '<div class="dp-sec">Lệnh đang thực hiện</div>' +
-      (s.active_trips.length ? s.active_trips.map(tripCard).join('') : '<div class="card empty">Chưa có lệnh</div>');
+    if (!tripMode && on('dispatch')) html += tripsHtml;
     view.innerHTML = html;
     bindTripCards();
-    if (sh) {
+    if (sh && on('tracking')) {
       $('#btnOut').onclick = (ev) => run(ev.target, async () => {
         const odo = num('#odoEnd');
+        if (odo == null || Number.isNaN(odo)) { $('#odoEnd').focus(); throw new Error('Nhập số Km đồng hồ cuối ca trước khi kết thúc ca'); }
+        if (sh.odo_start != null && odo < sh.odo_start) { $('#odoEnd').focus(); throw new Error(`Km cuối ca phải từ ${sh.odo_start} trở lên (Km đầu ca)`); }
         await post('/me/shift/check-out', { ...(await where()), odo, note: val('#outNote') || null }, { idem: uuid() });
-      }, 'Đã check-out', () => show('home'));
-    } else {
+      }, 'Đã kết thúc ca', () => show('home'));
+    } else if (on('tracking')) {
       $('#btnIn').onclick = (ev) => run(ev.target, async () => {
         const c = $('#ciConsent');
         const body = {
@@ -203,7 +215,7 @@
           note: val('#ciNote') || null, consent: c ? c.checked : true, photo_ids: await upload($('#ciPhotos')), ...(await where()),
         };
         await post('/me/shift/check-in', body, { idem: uuid() });
-      }, 'Đã check-in', () => show('home'));
+      }, 'Đã vào ca', () => show('home'));
     }
   };
 
@@ -212,7 +224,7 @@
     const conts = (t.containers || []).map((c) => c.no || c.size).join(', ');
     return `<div class="card dp-item" data-trip="${t.id}"><div class="dp-row"><div>
       <strong>${esc(t.code)}</strong> · ${esc(kindLabel(t.order_kind))} ${esc(t.order_ref)}<div class="muted">${esc(t.customer || '')}${conts ? ' · ' + esc(conts) : ''}</div>
-      <div class="muted">${(t.legs || []).map((l) => esc(l.location || l.label)).join(' → ')}</div></div>${badge(t.status, t.status_label)}</div></div>`;
+      <div class="muted">${(t.legs || []).map((l) => esc(l.location || l.label)).join(' → ')}</div></div>${t.handed_over ? badge('CANCELLED', 'Đã chuyển người khác') : badge(t.status, t.status_label)}</div></div>`;
   }
   function bindTripCards() {
     view.querySelectorAll('[data-trip]').forEach((el) => { el.onclick = () => show('trip', Number(el.dataset.trip)); });
@@ -229,7 +241,8 @@
     const t = all.items.find((x) => x.id === id);
     if (!t) throw new Error('Không tìm thấy chuyến');
     const ex = await get(`/me/trips/${id}/expenses`);
-    const running = ['ACCEPTED', 'IN_PROGRESS'].includes(t.status);
+    const mine = !t.handed_over;   // chuyến đã chuyển cho tài xế khác: chỉ xem
+    const running = mine && ['ACCEPTED', 'IN_PROGRESS'].includes(t.status);
     const next = t.legs.find((l) => l.id === t.next_leg_id);
     let html = `<button class="btn ghost dp-back" id="back">← Danh sách chuyến</button>
       <div class="card"><div class="dp-row"><h2 style="margin:0">${esc(t.code)}</h2>${badge(t.status, t.status_label)}</div>
@@ -237,16 +250,19 @@
       ${t.shipping_line ? `<dt>Hãng tàu</dt><dd>${esc(t.shipping_line)}</dd>` : ''}${t.cutoff_cy ? `<dt>Cắt máng</dt><dd>${hm(t.cutoff_cy)}</dd>` : ''}
       <dt>Xe / romooc</dt><dd>${esc(t.plate || '—')}${t.trailer ? ' / ' + esc(t.trailer) : ''}</dd><dt>Giờ dự kiến</dt><dd>${hm(t.planned_start)}</dd>
       ${t.dispatch_note ? `<dt>Ghi chú điều độ</dt><dd>${esc(t.dispatch_note)}</dd>` : ''}</dl>`;
-    if (t.status === 'ASSIGNED') {
+    if (!mine) {
+      html += '<div class="flash error" style="margin-top:10px">Chuyến này đã chuyển cho tài xế khác. Bạn chỉ xem lại được, không báo mốc / sự cố được nữa. Chi phí bạn đã chi cho phần đường mình chạy vẫn kê được bên dưới.</div>';
+    }
+    if (mine && t.status === 'ASSIGNED') {
       html += `<div class="dp-actions"><button class="btn" id="accept">Nhận lệnh</button><button class="btn danger" id="reject">Từ chối</button></div>`;
     }
     html += '</div><div class="dp-sec">Container</div>';
     html += t.containers.map((c) => `<div class="card"><div class="form dp-form">
       <label>Loại<input value="${esc(c.size)}" disabled></label>
-      <label>Số cont<input data-cno="${c.id}" value="${esc(c.no || '')}" style="text-transform:uppercase" placeholder="VD TGHU1234567"></label>
+      <label>Số cont<input data-cno="${c.id}" ${mine ? '' : 'disabled'} value="${esc(c.no || '')}" style="text-transform:uppercase" placeholder="VD TGHU1234567"></label>
       <label>Số seal<input data-cseal="${c.id}" value="${esc(c.seal || '')}"></label>
       <label>Ảnh cửa cont / seal<input type="file" data-cph="${c.id}" accept="image/*" multiple></label>
-      <div><button class="btn ghost" data-csave="${c.id}">Lưu số cont</button></div></div></div>`).join('') || '<div class="card empty">Chưa có container</div>';
+      ${mine ? `<div><button class="btn ghost" data-csave="${c.id}">Lưu số cont</button></div>` : ''}</div></div>`).join('') || '<div class="card empty">Chưa có container</div>';
     html += '<div class="dp-sec">Các chặng</div><div class="card"><ul class="dp-legs">' + t.legs.map((l) => `<li class="${esc(l.status)} ${l.id === t.next_leg_id ? 'next' : ''}">
       <div class="dp-row"><div><strong>${l.seq}. ${esc(l.label)}</strong> · ${esc(l.location || '—')}<div class="muted">${esc(l.address || '')}</div>
       <div class="muted">${l.arrived_at ? 'Đến ' + hm(l.arrived_at) : ''}${l.done_at ? ' · Xong ' + hm(l.done_at) : ''}</div></div>${badge(l.status, l.status_label)}</div></li>`).join('') + '</ul>';
@@ -268,7 +284,7 @@
         <label class="wide">Nội dung<input id="incNote"></label><label>Ảnh<input type="file" id="incPhotos" accept="image/*" multiple></label>
         <div><button class="btn warn" id="incSend">Gửi điều độ</button></div></div></div>`;
     }
-    html += `<div class="dp-sec">Chi phí chuyến · ${vnd(ex.total)}</div><div class="card">
+    if (on('finance')) html += `<div class="dp-sec">Chi phí chuyến · ${vnd(ex.total)}</div><div class="card">
       <dl class="dp-kv"><dt>Có hóa đơn</dt><dd>${vnd(ex.invoice_total)}</dd><dt>Ngoài hóa đơn</dt><dd>${vnd(ex.no_invoice_total)}</dd></dl>
       ${ex.items.map(expenseRow).join('') || '<p class="muted">Chưa kê chi phí</p>'}
       <div class="dp-actions"><button class="btn" id="addExp">+ Kê chi phí cho chuyến</button>
@@ -298,7 +314,7 @@
     if ($('#incSend')) $('#incSend').onclick = (ev) => run(ev.target, async () => post(`/me/trips/${id}/incident`, {
       kind: val('#incKind'), note: val('#incNote'), photo_ids: await upload($('#incPhotos')), ...(await where()) }, { idem: uuid() }),
     'Đã báo sự cố cho điều độ', reload);
-    $('#addExp').onclick = () => show('expense_new', { trip: t, back: reload });
+    if ($('#addExp')) $('#addExp').onclick = () => show('expense_new', { trip: t, back: reload });
     if ($('#addReq')) $('#addReq').onclick = () => show('request_new', { trip: t, ex });
     bindReqRows();
   };
@@ -329,13 +345,14 @@
     view.innerHTML = `<button class="btn ghost dp-back" id="back">← Quay lại</button>
       <div class="card"><h2 style="margin-top:0">Kê chi phí${trip ? ' chuyến ' + esc(trip.code) : ''}</h2>
       <div class="form dp-form">
+        <div class="wide"><button type="button" class="btn ghost docread-btn" id="eRead">📷 Chụp / chọn hóa đơn để tự điền</button></div>
         <label>Loại phí<select id="eCat">${cats.items.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
         ${trip ? '' : `<label>Chuyến<select id="eTrip"><option value="">— Không gắn chuyến —</option>${trips.items.map((t) => `<option value="${t.id}">${esc(t.code)} · ${esc(t.order_ref)}</option>`).join('')}</select></label>`}
         ${conts.length > 1 ? `<label>Container<select id="eCont"><option value="">—</option>${conts.map((c) => `<option value="${c.id}">${esc(c.no || c.size)}</option>`).join('')}</select></label>` : ''}
         <label>Ngày chi<input type="date" id="eDate" value="${today()}"></label>
         <label>Chứng từ<select id="eDoc"><option value="1">Có hóa đơn</option><option value="0">Ngoài hóa đơn (quản lý duyệt)</option></select></label>
         <label>Nguồn tiền<select id="eSrc"><option value="ADVANCE">Tiền tạm ứng</option><option value="DRIVER_OWN">Tài xế tự ứng</option></select></label>
-        <label>Tổng tiền (gồm VAT)<input id="eTotal" inputmode="numeric"></label>
+        <label>Tổng tiền (gồm VAT)<input id="eTotal" data-money></label>
         <label>VAT %<input id="eVat" value="0" inputmode="decimal"></label>
         <label class="inv">Số hóa đơn<input id="eInv"></label>
         <label class="inv">Ngày hóa đơn<input type="date" id="eInvDate"></label>
@@ -343,8 +360,10 @@
         <label class="inv">MST nhà cung cấp<input id="eTax"></label>
         <label class="wide">Nội dung / ghi chú <span id="noteReq" class="muted"></span><input id="eNote"></label>
         <label class="wide">Ảnh / PDF hóa đơn, biên nhận<input type="file" id="ePhotos" accept="image/*,application/pdf" multiple></label>
-        <div><button class="btn" id="save">Gửi kế toán</button></div>
-      </div></div>`;
+        <div class="wide dp-actions" style="margin-top:0"><button class="btn ghost" id="saveMore">+ Gửi & thêm khoản khác</button>
+        <button class="btn" id="save">Gửi kế toán & xong</button></div>
+      </div></div>
+      <div id="eAdded"></div>`;
     const back = arg.back || (() => show('expenses'));
     $('#back').onclick = back;
     const sync = () => {
@@ -354,7 +373,12 @@
     };
     $('#eDoc').onchange = sync;
     sync();
-    $('#save').onclick = (ev) => run(ev.target, async () => {
+    if (window.tmsDocRead) window.tmsDocRead($('#eRead'), { kind: 'invoice', root: view, money: ['total'], attach: $('#ePhotos'),
+      map: { total: '#eTotal', vat_rate: '#eVat', invoice_no: '#eInv', invoice_date: '#eInvDate', supplier_name: '#eSup',
+        supplier_tax_code: '#eTax', description: '#eNote' },
+      after: () => { $('#eDoc').value = '1'; sync(); } });
+    const added = [];
+    const submit = async () => {
       const inv = val('#eDoc') === '1';
       const tripId = trip ? trip.id : (val('#eTrip') ? Number(val('#eTrip')) : null);
       if (!num('#eTotal')) throw new Error('Nhập tổng tiền');
@@ -366,8 +390,21 @@
       };
       if (inv) Object.assign(body, { invoice_no: val('#eInv') || null, invoice_date: val('#eInvDate') || null,
         supplier_name: val('#eSup') || null, supplier_tax_code: val('#eTax') || null });
-      await post('/expenses', body, { idem: uuid() });
-    }, 'Đã gửi chi phí cho kế toán', back);
+      const r = await post('/expenses', body, { idem: uuid() });
+      added.push(r);
+    };
+    $('#save').onclick = (ev) => run(ev.target, submit, 'Đã gửi chi phí cho kế toán', back);
+    // gửi xong khoản này, xóa ô nhập để kê tiếp khoản khác (giữ chuyến, cont, ngày, nguồn tiền)
+    $('#saveMore').onclick = (ev) => run(ev.target, submit, 'Đã gửi, nhập tiếp khoản khác', () => {
+      ['#eTotal', '#eInv', '#eInvDate', '#eSup', '#eTax', '#eNote'].forEach((k) => { $(k).value = ''; });
+      $('#eVat').value = '0';
+      $('#ePhotos').value = '';
+      $('#eCat').selectedIndex = 0;
+      $('#eAdded').innerHTML = `<div class="dp-sec">Đã gửi ${added.length} khoản trong lần này · ${vnd(added.reduce((a, e) => a + Number(e.total), 0))}</div>` +
+        added.map(expenseRow).join('');
+      $('#eCat').focus();
+      window.scrollTo(0, 0);
+    });
   };
 
   // ---------- đề nghị giải trừ ----------
@@ -396,14 +433,14 @@
       ${open.map((e) => `<label class="chk" style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" data-eid="${e.id}" data-amt="${e.total}" checked>
         <span>${esc(e.category)} · ${e.has_invoice ? 'Có HĐ ' + esc(e.invoice_no || '') : 'Ngoài HĐ'} · <strong>${vnd(e.total)}</strong></span></label>`).join('')}
       <div class="form dp-form" style="margin-top:10px">
-        <label>Số tiền đề nghị<input id="rAmt" inputmode="numeric" value="${sum}"></label>
+        <label>Số tiền đề nghị<input id="rAmt" data-money value="${sum}"></label>
         <label>Số cont<input id="rCont" value="${esc(trip.containers.map((c) => c.no).filter(Boolean).join(', '))}"></label>
         <label class="wide">Ghi chú<input id="rNote"></label>
         <label class="wide">Ảnh phiếu giải trừ đã ký, chứng từ kèm theo<input type="file" id="rPhotos" accept="image/*,application/pdf" multiple></label>
         <div><button class="btn" id="send">Gửi kế toán</button></div></div></div>`;
     $('#back').onclick = () => show('trip', trip.id);
     view.querySelectorAll('[data-eid]').forEach((c) => { c.onchange = () => {
-      $('#rAmt').value = [...view.querySelectorAll('[data-eid]:checked')].reduce((a, x) => a + Number(x.dataset.amt), 0);
+      $('#rAmt').value = window.tmsMoney.format([...view.querySelectorAll('[data-eid]:checked')].reduce((a, x) => a + Number(x.dataset.amt), 0));
     }; });
     $('#send').onclick = (ev) => run(ev.target, async () => {
       const ids = [...view.querySelectorAll('[data-eid]:checked')].map((x) => Number(x.dataset.eid));
@@ -435,7 +472,7 @@
     const r = await get('/advances?limit=100');
     view.innerHTML = `<div class="card"><h2 style="margin-top:0">Xin tạm ứng</h2><div class="form dp-form">
       <label>Mục đích<select id="aPur"><option value="TRIP_COST">Chi phí chuyến (nâng hạ, cầu đường…)</option><option value="SALARY">Ứng lương</option></select></label>
-      <label>Số tiền (đ)<input id="aAmt" inputmode="numeric"></label><label class="wide">Lý do<input id="aReason"></label>
+      <label>Số tiền (đ)<input id="aAmt" data-money></label><label class="wide">Lý do<input id="aReason"></label>
       <div><button class="btn" id="aSend">Gửi đề nghị</button></div></div></div>` +
       (r.items.map((a) => `<div class="card"><div class="dp-row"><div><strong>${esc(a.code)}</strong> · ${a.purpose === 'SALARY' ? 'Ứng lương' : 'Chi phí chuyến'}
         <div class="muted">${hm(a.created_at)}${a.reason ? ' · ' + esc(a.reason) : ''}${a.decision_note ? ' · ' + esc(a.decision_note) : ''}</div>
@@ -460,27 +497,34 @@
       <label>Loại<select id="lType">${Object.entries(types).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
       <label class="wide">Lý do<input id="lReason"></label><div><button class="btn" id="lSend">Gửi đơn</button></div></div></div>` +
       (r.items.map((x) => `<div class="card"><div class="dp-row"><div><strong>${dmy(x.date_from)} – ${dmy(x.date_to)}</strong> · ${esc(types[x.leave_type] || x.leave_type)}
-        <div class="muted">${esc(x.reason || '')}</div></div>${badge(x.status)}</div></div>`).join('') || '<div class="card empty">Chưa có đơn nghỉ</div>');
+        <div class="muted">${esc(x.reason || '')}</div></div>${badge(x.status, x.status_label || ({ PENDING: 'Chờ duyệt', APPROVED: 'Đã duyệt', REJECTED: 'Từ chối', CANCELLED: 'Đã hủy' })[x.status])}</div></div>`).join('') || '<div class="card empty">Chưa có đơn nghỉ</div>');
     $('#lSend').onclick = (ev) => run(ev.target, () => post('/leaves', { date_from: val('#lFrom'), date_to: val('#lTo'),
       leave_type: val('#lType'), reason: val('#lReason') || null }), 'Đã gửi đơn nghỉ', () => show('leaves'));
   };
 
   // ---------- lương & công nợ ----------
   views.pay = async () => {
-    const [ps, lg] = await Promise.all([get('/me/payslips'), get('/me/ledger?limit=50')]);
-    view.innerHTML = `<div class="dp-sec" style="margin-top:0">Công nợ tạm ứng · dư nợ ${vnd(lg.balance)}</div><div class="card">` +
+    const empty = { items: [], balance: 0 };
+    const [ps, lg] = await Promise.all([on('payroll') ? get('/me/payslips') : empty, on('finance') ? get('/me/ledger?limit=50') : empty]);
+    view.innerHTML = (!on('finance') ? '' : `<div class="dp-sec" style="margin-top:0">Công nợ tạm ứng · dư nợ ${vnd(lg.balance)}</div><div class="card">` +
       (lg.items.map((e) => `<div class="dp-row" style="padding:6px 0;border-bottom:1px solid var(--line)"><div>${esc(e.description || e.kind)}<div class="muted">${dmy(e.date)}</div></div>
-        <div class="dp-amt ${Number(e.amount) < 0 ? 'neg' : ''}">${vnd(e.amount)}</div></div>`).join('') || '<p class="muted">Chưa có phát sinh</p>') +
-      '</div><div class="dp-sec">Phiếu lương</div>' +
+        <div class="dp-amt ${Number(e.amount) < 0 ? 'neg' : ''}">${vnd(e.amount)}</div></div>`).join('') || '<p class="muted">Chưa có phát sinh</p>') + '</div>') +
+      (!on('payroll') ? '' : '<div class="dp-sec">Phiếu lương</div>' +
       (ps.items.map((p) => `<div class="card"><div class="dp-row"><div><strong>Kỳ ${esc(p.period)}</strong> ${p.final ? '' : '<span class="badge b-PENDING">Tạm tính</span>'}
         <div class="muted">${p.trip_count} chuyến · ${p.working_days} ngày công · Thu nhập ${vnd(p.gross)} · Khấu trừ ${vnd(p.deductions)}</div></div>
         <div class="dp-amt">${vnd(p.net)}</div></div>
         <details style="margin-top:8px"><summary>Chi tiết</summary>${p.lines.map((ln) => `<div class="dp-row" style="padding:4px 0"><span>${esc(ln.description || ln.label || ln.kind || '')}</span><span class="dp-amt">${vnd(ln.amount)}</span></div>`).join('')}</details></div>`).join('')
-        || '<div class="card empty">Chưa có phiếu lương</div>');
+        || '<div class="card empty">Chưa có phiếu lương</div>'));
   };
 
   const start = (location.hash || '#home').slice(1);
-  show(views[start] && !start.includes('_') && start !== 'trip' && start !== 'request' ? start : 'home');
+  const m = /^trip-(\d+)$/.exec(start);
+  if (m) show('trip', Number(m[1]));  // mở từ thông báo "lệnh mới"
+  else show(views[start] && !start.includes('_') && start !== 'trip' && start !== 'request' ? start : 'home');
+  window.addEventListener('hashchange', () => {
+    const h = /^#trip-(\d+)$/.exec(location.hash);
+    if (h) show('trip', Number(h[1]));
+  });
 })();
 {% endraw %}
 </script>

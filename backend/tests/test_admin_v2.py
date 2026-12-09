@@ -69,3 +69,34 @@ def test_web_settings_and_resource(app, api):
     r = client.post("/admin/r/customers", data={"_csrf": token, "code": "web1", "name": "Khách web", "active": "on"})
     assert r.status_code == 302
     assert "WEB1" in client.get("/admin/r/customers").data.decode()
+
+
+def test_dispatch_mode_switch_in_settings(app, api):
+    client = app.test_client()
+    _web_login(client, "admin")
+    page = client.get("/admin/settings").data.decode()
+    assert "Cách giao việc cho tài xế" in page and 'value="TRIP" checked' in page
+    token = _csrf(client, "/admin/settings")
+    r = client.post("/admin/settings", data={"_csrf": token, "dispatch.mode": "SHIFT",
+                                              "dispatch.require_open_shift": ["off", "on"],
+                                              "dispatch.require_shift_to_accept": ["off", "on"]})
+    assert r.status_code == 302
+    items = {i["key"]: i["value"] for i in api.get("admin", "/api/v1/settings").get_json()["items"]}
+    assert items["dispatch.mode"] == "SHIFT"
+    assert "Đang giao theo ca" in client.get("/admin/trips").data.decode()
+
+
+def test_duty_shift_configurable(app, api):
+    client = app.test_client()
+    _web_login(client, "admin")
+    home = client.get("/admin/trips").get_data(as_text=True)
+    assert "Ca trực điều độ" not in home  # mặc định điều độ không làm theo ca trực
+    assert "Ca tài xế (vào ca)" not in home  # giao theo chuyến: không có ca tài xế
+    assert "không dùng ca trực" in client.get("/admin/duty").get_data(as_text=True)
+    token = _csrf(client, "/admin/settings")
+    client.post("/admin/settings", data={"_csrf": token, "dispatch.mode": "SHIFT",
+                                         "dispatch.duty_enabled": ["off", "on"]})
+    page = client.get("/admin/trips").get_data(as_text=True)
+    assert "Ca trực điều độ" in page and "Ca tài xế (vào ca)" in page
+    assert "Mở ca trực" in client.get("/admin/duty").get_data(as_text=True)
+    client.post("/admin/settings", data={"_csrf": token, "dispatch.mode": "TRIP", "dispatch.duty_enabled": "off"})

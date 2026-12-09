@@ -165,7 +165,7 @@ def my_shift():
 @bp.get("/me/shift/options")
 @api_auth(P.ATT_OWN)
 def shift_options():
-    """Danh sách xe / romooc khả dụng để check-in; mặc định xe được phân bổ."""
+    """Danh sách xe / romooc khả dụng để vào ca; mặc định xe được phân bổ."""
     from ...services import fleet_service
 
     driver = current_driver(current_user())
@@ -211,8 +211,10 @@ def my_shifts():
 @bp.get("/me/trips")
 @api_auth(P.ATT_OWN)
 def my_trips():
-    stmt = dispatch_service.my_trips_stmt(current_user(), request.args.get("active") in ("1", "true"))
-    return jsonify(paginate(stmt, trip_out))
+    user = current_user()
+    me = current_driver(user).id
+    stmt = dispatch_service.my_trips_stmt(user, request.args.get("active") in ("1", "true"))
+    return jsonify(paginate(stmt, lambda t: {**trip_out(t), "handed_over": t.driver_id != me}))
 
 
 @bp.post("/me/trips/<int:trip_id>/milestone")
@@ -305,12 +307,13 @@ def my_summary_v2():
     return jsonify({
         "driver": {"id": driver.id, "code": driver.driver_code, "name": driver.full_name},
         "shift": shift_out(s) if s else None,
-        "active_trips": [trip_out(t) for t in trips if t.status in TripStatus.ACTIVE],
+        "active_trips": [trip_out(t) for t in trips if t.status in TripStatus.ACTIVE and t.driver_id == driver.id],
         "month_trips_done": len(month),
         "month_trips_approved": sum(1 for t in month if t.status in (TripStatus.APPROVED, TripStatus.LOCKED)),
         "month_trip_pay": money(approved_pay),
         "advance_balance": money(cash_service.ledger_balance(driver.id)),
         "unread_notifications": unread or 0,
+        "dispatch_mode": "TRIP" if dispatch_service.trip_mode() else "SHIFT",
     })
 
 

@@ -1,0 +1,191 @@
+warning: in the working copy of 'backend/gunicorn.conf.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/requirements.txt', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_admin_v2.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_auth.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_branding.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_dispatch_profit.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_driver_web.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_tenancy.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_v2_flow.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_v2_review.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/__init__.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/__init__.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/static/admin.css', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/support.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/_icons.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/_macros.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/advances.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/attendance_detail.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/attendances.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/audit.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/base.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/dashboard.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/dispatch_new.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/driver_portal.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/expenses.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/hr_pay_items.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/hr_timesheet.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/ledger_detail.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/module_off.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/order_detail.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/pay_items.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/period_detail.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/periods.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/pricing.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/res_list.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/settings.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/settlement_request_detail.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/shifts.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/trip_detail.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/trips.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/users.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/templates/admin/vehicles.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/views.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/admin/views_v2.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/api/v1/attendance.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/api/v1/catalog.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/api/v1/money_app.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/api/v1/ops.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/api/v1/reports.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/common/errors.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/common/http.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/common/idempotency.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/common/rbac.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/common/serializers.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/config.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/demo_data.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/models/__init__.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/models/auth.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/models/master.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/models/ops.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/modules.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/alerts_service.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/attendance_service.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/cash_service.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/dispatch_service.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/hr_service.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/payroll_v2.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/period_service.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/resources.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/settings_service.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/shift_service.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/services/user_service.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/tenancy/console.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/tenancy/registry.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/tenancy/store.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/tenancy/templates/console/home.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/tenancy/templates/console/new.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tms/tenancy/templates/console/tenant.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'deploy/.env.example', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'deploy/docker-compose.yml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/core/api_client.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/core/container_scan.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/core/format.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/core/session.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/main.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/screens/home_screen.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/screens/staff/dispatch_new.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/screens/staff/menu.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/screens/today_screen.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/screens/v2/money_screen.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/screens/v2/settlement_screen.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/screens/v2/shift_screen.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/screens/v2/trip_detail_screen.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/lib/widgets/attendance_editor.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mobile/pubspec.yaml', LF will be replaced by CRLF the next time Git touches it
+ backend/gunicorn.conf.py                           |  11 [32m+[m[31m-[m
+ backend/requirements.txt                           |   1 [32m+[m
+ backend/tests/test_admin_v2.py                     |  31 [32m+++[m
+ backend/tests/test_auth.py                         |   3 [32m+[m[31m-[m
+ backend/tests/test_branding.py                     |   2 [32m+[m[31m-[m
+ backend/tests/test_dispatch_profit.py              |  13 [32m+[m[31m-[m
+ backend/tests/test_driver_web.py                   |  47 [32m+++++[m
+ backend/tests/test_tenancy.py                      |  45 [32m++++[m
+ backend/tests/test_v2_flow.py                      |  58 [32m+++++[m[31m-[m
+ backend/tests/test_v2_review.py                    |   7 [32m+[m[31m-[m
+ backend/tms/__init__.py                            |  67 [32m++++++[m
+ backend/tms/admin/__init__.py                      |   2 [32m+[m[31m-[m
+ backend/tms/admin/static/admin.css                 |  67 [32m++++++[m
+ backend/tms/admin/support.py                       | 228 [32m++++++++++++++++++[m[31m---[m
+ backend/tms/admin/templates/admin/_icons.html      |  34 [32m+++[m
+ backend/tms/admin/templates/admin/_macros.html     |   2 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/advances.html    |   4 [32m+[m[31m-[m
+ .../admin/templates/admin/attendance_detail.html   |   4 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/attendances.html |   2 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/audit.html       |  15 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/base.html        | 133 [32m+++++++++++[m[31m-[m
+ backend/tms/admin/templates/admin/dashboard.html   |  16 [32m+[m[31m-[m
+ .../tms/admin/templates/admin/dispatch_new.html    |  37 [32m+++[m[31m-[m
+ .../tms/admin/templates/admin/driver_portal.html   | 124 [32m+++++++[m[31m----[m
+ backend/tms/admin/templates/admin/expenses.html    |  15 [32m+[m[31m-[m
+ .../tms/admin/templates/admin/hr_pay_items.html    |   2 [32m+[m[31m-[m
+ .../tms/admin/templates/admin/hr_timesheet.html    |   2 [32m+[m[31m-[m
+ .../tms/admin/templates/admin/ledger_detail.html   |   4 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/module_off.html  |   2 [32m+[m[31m-[m
+ .../tms/admin/templates/admin/order_detail.html    |   2 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/pay_items.html   |   2 [32m+[m[31m-[m
+ .../tms/admin/templates/admin/period_detail.html   |   2 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/periods.html     |   2 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/pricing.html     |   2 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/res_list.html    |   8 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/settings.html    |  55 [32m++++[m[31m-[m
+ .../templates/admin/settlement_request_detail.html |   7 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/shifts.html      |   4 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/trip_detail.html |  14 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/trips.html       |   4 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/users.html       |   2 [32m+[m[31m-[m
+ backend/tms/admin/templates/admin/vehicles.html    |   1 [32m+[m
+ backend/tms/admin/views.py                         |  84 [32m+++++++[m[31m-[m
+ backend/tms/admin/views_v2.py                      |  41 [32m++[m[31m--[m
+ backend/tms/api/v1/attendance.py                   |   5 [32m+[m[31m-[m
+ backend/tms/api/v1/catalog.py                      |   2 [32m+[m[31m-[m
+ backend/tms/api/v1/money_app.py                    |  11 [32m+[m[31m-[m
+ backend/tms/api/v1/ops.py                          |  49 [32m+++[m[31m--[m
+ backend/tms/api/v1/reports.py                      |   2 [32m+[m[31m-[m
+ backend/tms/common/errors.py                       |  59 [32m+++++[m[31m-[m
+ backend/tms/common/http.py                         |   2 [32m+[m[31m-[m
+ backend/tms/common/idempotency.py                  |   2 [32m+[m[31m-[m
+ backend/tms/common/rbac.py                         | 123 [32m++++++++++[m[31m-[m
+ backend/tms/common/serializers.py                  |  14 [32m+[m[31m-[m
+ backend/tms/config.py                              |   3 [32m+[m
+ backend/tms/demo_data.py                           |   6 [32m+[m[31m-[m
+ backend/tms/models/__init__.py                     |  37 [32m+++[m[31m-[m
+ backend/tms/models/auth.py                         |  13 [32m++[m
+ backend/tms/models/master.py                       |   2 [32m+[m[31m-[m
+ backend/tms/models/ops.py                          |   5 [32m+[m[31m-[m
+ backend/tms/modules.py                             |  72 [32m++++++[m[31m-[m
+ backend/tms/services/alerts_service.py             |   2 [32m+[m[31m-[m
+ backend/tms/services/attendance_service.py         |   8 [32m+[m[31m-[m
+ backend/tms/services/cash_service.py               |  19 [32m+[m[31m-[m
+ backend/tms/services/dispatch_service.py           | 141 [32m++++++++++[m[31m---[m
+ backend/tms/services/hr_service.py                 |   2 [32m+[m[31m-[m
+ backend/tms/services/payroll_v2.py                 |   9 [32m+[m
+ backend/tms/services/period_service.py             |   2 [32m+[m[31m-[m
+ backend/tms/services/resources.py                  |  29 [32m+[m[31m--[m
+ backend/tms/services/settings_service.py           |  67 [32m+++[m[31m---[m
+ backend/tms/services/shift_service.py              |  65 [32m++++[m[31m--[m
+ backend/tms/services/user_service.py               |  42 [32m++++[m
+ backend/tms/tenancy/console.py                     |  12 [32m+[m[31m-[m
+ backend/tms/tenancy/registry.py                    |  13 [32m+[m[31m-[m
+ backend/tms/tenancy/store.py                       |   6 [32m+[m[31m-[m
+ backend/tms/tenancy/templates/console/home.html    |   7 [32m+[m[31m-[m
+ backend/tms/tenancy/templates/console/new.html     |   4 [32m+[m[31m-[m
+ backend/tms/tenancy/templates/console/tenant.html  |  14 [32m+[m[31m-[m
+ deploy/.env.example                                |  10 [32m+[m[31m-[m
+ deploy/docker-compose.yml                          |   2 [32m+[m
+ mobile/lib/core/api_client.dart                    |  36 [32m+++[m[31m-[m
+ mobile/lib/core/container_scan.dart                |   4 [32m+[m[31m-[m
+ mobile/lib/core/format.dart                        |  26 [32m+++[m
+ mobile/lib/core/session.dart                       |  40 [32m+++[m[31m-[m
+ mobile/lib/main.dart                               |  12 [32m++[m
+ mobile/lib/screens/home_screen.dart                |   5 [32m+[m[31m-[m
+ mobile/lib/screens/staff/dispatch_new.dart         |  24 [32m++[m[31m-[m
+ mobile/lib/screens/staff/menu.dart                 |   3 [32m+[m[31m-[m
+ mobile/lib/screens/today_screen.dart               |   4 [32m+[m[31m-[m
+ mobile/lib/screens/v2/money_screen.dart            | 184 [32m++++++++++++++++[m[31m-[m
+ mobile/lib/screens/v2/settlement_screen.dart       |   6 [32m+[m[31m-[m
+ mobile/lib/screens/v2/shift_screen.dart            |  95 [32m++++++[m[31m---[m
+ mobile/lib/screens/v2/trip_detail_screen.dart      |  21 [32m+[m[31m-[m
+ mobile/lib/widgets/attendance_editor.dart          |   2 [32m+[m[31m-[m
+ mobile/pubspec.yaml                                |   2 [32m+[m[31m-[m
+ 95 files changed, 2108 insertions(+), 425 deletions(-)

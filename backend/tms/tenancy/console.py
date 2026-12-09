@@ -324,7 +324,9 @@ def _routes(app: Flask):
                     admin_full_name=f.get("admin_full_name") or "Quản trị công ty", actor=g.cuser.username,
                     short_name=f.get("short_name"), address=f.get("address"), contact_name=f.get("contact_name"),
                     contact_phone=f.get("contact_phone"), contact_email=f.get("contact_email"), note=f.get("note"),
-                    max_users=int(f["max_users"]) if (f.get("max_users") or "").isdigit() else None)
+                    max_users=int(f["max_users"]) if (f.get("max_users") or "").isdigit() else None,
+                    max_vehicles=int(f["max_vehicles"]) if (f.get("max_vehicles") or "").isdigit() else None,
+                    max_trailers=int(f["max_trailers"]) if (f.get("max_trailers") or "").isdigit() else None)
                 if dom:
                     t = registry.set_domain(t.tax_code, dom, g.cuser.username)
             except registry.ProvisionError as exc:
@@ -352,8 +354,9 @@ def _routes(app: Flask):
                                 setattr(row, k, (request.form.get(k) or "").strip() or None)
                         if not row.name:
                             raise registry.ProvisionError("Tên công ty bắt buộc")
-                        mu = request.form.get("max_users", "")
-                        row.max_users = int(mu) if mu.isdigit() else None
+                        for k in ("max_users", "max_vehicles", "max_trailers"):
+                            v = (request.form.get(k) or "").strip()
+                            setattr(row, k, int(v) if v.isdigit() and int(v) > 0 else None)
                         s.commit()
                     store.invalidate(code)
                     store.audit(actor, "tenant.update", code)
@@ -433,11 +436,12 @@ def _routes(app: Flask):
         newpw = session.pop("new_pw", None)
         if newpw and newpw.get("code") != code:
             newpw = None
-        from ..modules import MODULES
+        from ..modules import MODULE_SECTIONS, MODULES
 
         off = set((t.modules_off or "").split(","))
         return render_template("console/tenant.html", t=t, st=registry.stats(t), logs=logs, newpw=newpw,
                                modules=[(k, v[0], v[1], k not in off) for k, v in MODULES.items()],
+                               module_sections=MODULE_SECTIONS,
                                backups=backup.list_backups(code), backup_keep=backup.keep_count(),
                                job=registry.domain_job(t.domain), DS=DomainStatus,
                                db_url=registry.tenant_db_url(t).split("@")[-1],
