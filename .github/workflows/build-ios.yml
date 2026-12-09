@@ -171,9 +171,11 @@ jobs:
           print("SUCCESS: Certificate và profile khớp nhau.")
           PY
 
-      - name: Install Flutter dependencies
+      - name: Install dependencies and generate iOS icons
         working-directory: mobile
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
 
       - name: Configure iOS manual code signing
         working-directory: mobile
